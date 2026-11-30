@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Play, Pause, Square, Timer, CheckCircle2, Coffee, Target, ShieldAlert } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { fmtClock, fmtDuration, fmtDate } from '../utils/time'
@@ -6,6 +6,8 @@ import { getSetting } from '../db/database'
 import { useFocusGuard } from '../hooks/useFocusGuard'
 import { useTodayStart } from '../hooks/useTodayStart'
 import SoundscapeCard from '../components/SoundscapeCard'
+import GroupedSelect from '../components/GroupedSelect'
+import { buildTaskOptionGroups, FREE_FOCUS_VALUE, type SelectOption } from '../utils/taskGroups'
 
 interface Props {
   onToast: (msg: string) => void
@@ -33,7 +35,13 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
   const todayFocusSec = entries.filter((e) => e.startAt >= todayStart && e.category === 'focus')
     .reduce((s, e) => s + e.durationSec, 0)
   const todaySessions = sessions.filter((s) => s.startAt >= todayStart && s.status === 'completed').length
+
+  // 纯派生视图模型：不改 store、不改 Dexie schema
+  const optionGroups = useMemo(() => buildTaskOptionGroups(tasks, projects), [tasks, projects])
   const selectedTask = tasks.find((t) => t.id === taskId)
+  const selectedProject = selectedTask?.projectId === undefined
+    ? undefined
+    : projects.find((p) => p.id === selectedTask.projectId)
 
   // 今日专注目标：已累计 / 每日目标（目标来自设置，默认 120 分钟）
   const todayFocusMin = Math.round(todayFocusSec / 60)
@@ -65,6 +73,31 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
     onToast(sec && sec >= 60 ? `已结束，记录 ${fmtDuration(sec)}` : '已结束本次专注')
   }
 
+  /** 触发器摘要：自由专注、普通任务、已完成任务回显三种情况都不留空白 */
+  const formatSelectedValue = (option?: SelectOption): ReactNode => {
+    if (taskId !== undefined && option === undefined && selectedTask) {
+      return (
+        <>
+          {selectedProject?.color && (
+            <span className="gselect-dot" style={{ background: selectedProject.color }} aria-hidden="true" />
+          )}
+          <span className="gselect-option-label">{selectedTask.title}</span>
+        </>
+      )
+    }
+    if (!option || option.value === FREE_FOCUS_VALUE) {
+      return <span className="gselect-option-label">{option?.label ?? '自由专注（不关联任务）'}</span>
+    }
+    return (
+      <>
+        {selectedProject?.color && (
+          <span className="gselect-dot" style={{ background: selectedProject.color }} aria-hidden="true" />
+        )}
+        <span className="gselect-option-label">{option.label}</span>
+      </>
+    )
+  }
+
   return (
     <div className="page">
       <div className="page-head">
@@ -77,7 +110,7 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
       <div className="focus-wrap">
         <div className="card focus-hero">
           <div className="ring">
-            <svg width="260" height="260" viewBox="0 0 260 260">
+            <svg viewBox="0 0 260 260" aria-hidden="true">
               {/* 双层刻度盘：圆头短刻 + 稀疏分段，保留仪器感但不再密集锐利 */}
               <circle cx="130" cy="130" r="126" fill="none" stroke="var(--border-faint)" strokeWidth="1" />
               <circle cx="130" cy="130" r="126" fill="none" stroke="var(--border)" strokeWidth="2"
@@ -116,13 +149,40 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
             </div>
           </div>
 
-          {focus && (
-            <div className="focus-task-line">
-              <Target size={15} />
-              {selectedTask ? selectedTask.title : '自由专注'}
-              <span style={{ color: 'var(--text-faint)' }}>· 已暂停 {focus.pauseCount} 次</span>
+          {/* 当前任务固定展示：未开始时明确显示「自由专注 · 未关联任务」 */}
+          <div className="focus-current-task">
+            <Target size={15} aria-hidden="true" />
+            <span className="focus-current-label">当前任务</span>
+            <span className="focus-current-title" title={selectedTask ? selectedTask.title : '自由专注 · 未关联任务'}>
+              {selectedTask ? selectedTask.title : '自由专注 · 未关联任务'}
+            </span>
+            {selectedTask && (
+              <span className="focus-current-project">
+                {selectedProject?.color && (
+                  <span className="gselect-dot" style={{ background: selectedProject.color }} aria-hidden="true" />
+                )}
+                {selectedProject?.name ?? '未分类'}
+              </span>
+            )}
+            {focus && <span className="focus-current-pause">· 已暂停 {focus.pauseCount} 次</span>}
+          </div>
+
+          {/* 今日进度条从右栏搬移至此，全页仅此一处 */}
+          <div className="goal-block focus-goal">
+            <div className="goal-head">
+              <span className="goal-label">今日专注目标 / DAILY GOAL</span>
+              <span className="goal-pct">{goalPct}%</span>
             </div>
-          )}
+            <div className="goal-track">
+              <div className="goal-fill" style={{ width: `${goalProgress * 100}%` }} />
+              <div className="goal-tip" style={{ left: `${goalProgress * 100}%` }} />
+            </div>
+            <div className="goal-readout">
+              <span className="goal-now"><em>{todayFocusMin}</em> / {dailyGoalMin} 分钟</span>
+              <span className="goal-target">{todayFocusMin >= dailyGoalMin ? '已达成 · 保持' : '继续专注'}</span>
+            </div>
+          </div>
+
           {guard.distractionCount > 0 && (
             <div className="focus-guard-alert">
               <ShieldAlert size={14} />
@@ -151,33 +211,36 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div className="focus-side">
           <div className="card card-pad">
             <div className="card-title">时长设置</div>
-            <div className="card-sub" style={{ marginBottom: 14 }}>选择预设或自定义</div>
-            <div className="preset-list">
-              {presets.map((m) => (
-                <button key={m} className={`preset ${preset === m && !focus ? 'active' : ''}`}
-                  disabled={!!focus} onClick={() => setPreset(m)}>
-                  {m}<small>分钟</small>
-                </button>
-              ))}
-            </div>
-            <div className="field" style={{ marginTop: 12 }}>
-              <label>关联任务（可选）</label>
-              <select className="select" value={taskId ?? ''} disabled={!!focus}
-                onChange={(e) => setTaskId(e.target.value ? Number(e.target.value) : undefined)}>
-                <option value="">自由专注（不关联任务）</option>
-                {tasks.filter((t) => t.status !== 'done').map((t) => (
-                  <option key={t.id} value={t.id}>{t.title}</option>
+            <div className="card-sub">选择预设或自定义</div>
+
+            <div className="setting-section">
+              <div className="setting-section-title">预设时长</div>
+              <div className="preset-list">
+                {presets.map((m) => (
+                  <button key={m} className={`preset ${preset === m && !focus ? 'active' : ''}`}
+                    disabled={!!focus} onClick={() => setPreset(m)}>
+                    {m}<small>分钟</small>
+                  </button>
                 ))}
-              </select>
-            </div>
-            {selectedTask && (
-              <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 8 }}>
-                所属项目：{projects.find((p) => p.id === selectedTask.projectId)?.name || '未分类'}
               </div>
-            )}
+            </div>
+
+            <div className="setting-section">
+              <div className="setting-section-title">关联任务</div>
+              <GroupedSelect
+                groups={optionGroups}
+                value={taskId}
+                onChange={(next) => setTaskId(typeof next === 'number' ? next : undefined)}
+                disabled={!!focus}
+                placeholder="自由专注（不关联任务）"
+                ariaLabel="选择关联任务"
+                formatValue={formatSelectedValue}
+              />
+              <div className="setting-hint">完成整段番茄钟将自动标记任务为完成</div>
+            </div>
           </div>
 
           <SoundscapeCard onToast={onToast} />
@@ -186,30 +249,13 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
             <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
               <Timer size={15} style={{ color: 'var(--accent)' }} /> 今日概览
             </div>
-            {/* 今日专注目标：HUD 数据条 */}
-            <div className="goal-block">
-              <div className="goal-head">
-                <span className="goal-label">今日专注目标 / DAILY GOAL</span>
-                <span className="goal-pct">{goalPct}%</span>
-              </div>
-              <div className="goal-track">
-                <div className="goal-fill" style={{ width: `${goalProgress * 100}%` }} />
-                <div className="goal-tip" style={{ left: `${goalProgress * 100}%` }} />
-              </div>
-              <div className="goal-readout">
-                <span className="goal-now"><em>{todayFocusMin}</em> / {dailyGoalMin} 分钟</span>
-                <span className="goal-target">{todayFocusMin >= dailyGoalMin ? '已达成 · 保持' : '继续专注'}</span>
-              </div>
-            </div>
-            <div>
-              <div className="stat-mini"><span>专注时长</span><span style={{ color: 'var(--accent)' }}>{fmtDuration(todayFocusSec)}</span></div>
-              <div className="stat-mini"><span>完成专注</span><span>{todaySessions} 次</span></div>
-              <div className="stat-mini"><span>待办剩余</span><span>{tasks.filter((t) => t.status !== 'done').length} 项</span></div>
-              <div className="stat-mini"><span>日期</span><span style={{ fontSize: 12 }}>{fmtDate(Date.now(), 'M月d日')}</span></div>
-            </div>
+            <div className="stat-mini"><span>专注时长</span><span style={{ color: 'var(--accent)' }}>{fmtDuration(todayFocusSec)}</span></div>
+            <div className="stat-mini"><span>完成专注</span><span>{todaySessions} 次</span></div>
+            <div className="stat-mini"><span>待办剩余</span><span>{tasks.filter((t) => t.status !== 'done').length} 项</span></div>
+            <div className="stat-mini"><span>日期</span><span style={{ fontSize: 12 }}>{fmtDate(Date.now(), 'M月d日')}</span></div>
           </div>
 
-          <button className="ghost btn" style={{ display: 'flex', justifyContent: 'center', gap: 8 }} onClick={onGoSchedule}>
+          <button className="ghost btn focus-schedule-btn" onClick={onGoSchedule}>
             <Coffee size={15} /> 看看今天的日程安排
           </button>
         </div>

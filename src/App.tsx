@@ -35,7 +35,10 @@ function FocusTotalTag({ entries, todayStart }: { entries: { startAt: number; en
   )
 }
 
-/** 独立时钟组件：仅自身每秒重渲染，不触发整个 App 刷新 */
+/**
+ * 顶栏全局当前时刻（与专注页倒计时无关）：仅自身每秒重渲染。
+ * 主时间与秒数为两个固定宽度字段，秒数刷新不推动主时间横向位移。
+ */
 function ClockTag() {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
@@ -46,9 +49,13 @@ function ClockTag() {
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
   const ss = String(d.getSeconds()).padStart(2, '0')
+  const primary = `${hh}:${mm}`
+  const secondary = `SEC ${ss}`
   return (
-    <div className="clock-tag" title="当前时间">
-      <span className="clock-hm">{hh}:{mm}</span><span className="clock-s">:{ss}</span>
+    <div className="clock-tag" title="当前时间" aria-label={`当前时刻 ${hh}:${mm}:${ss}`}>
+      <span className="clock-primary">{primary}</span>
+      <span className="clock-sep" aria-hidden="true">│</span>
+      <span className="clock-sec">{secondary}</span>
     </div>
   )
 }
@@ -195,8 +202,10 @@ export default function App() {
             {nav.map((n) => {
               const Icon = n.icon
               return (
-                <button key={n.id} className={`nav-item ${tab === n.id ? 'active' : ''}`} onClick={() => setTab(n.id)}>
-                  <Icon size={17} /> {n.label}
+                <button key={n.id} className={`nav-item ${tab === n.id ? 'active' : ''}`} title={n.label}
+                  onClick={() => setTab(n.id)}>
+                  <Icon size={17} />
+                  <span className="nav-label">{n.label}</span>
                 </button>
               )
             })}
@@ -205,19 +214,35 @@ export default function App() {
           <div className="side-section">
             <div className="side-title">项目</div>
             {projects.map((p) => (
-              <div className="project-item" key={p.id}>
+              <div className="project-item" key={p.id} title={p.name} tabIndex={0}>
                 <span className="dot" style={{ background: p.color }} />
-                <span className="project-name">{p.name}</span>
-                <button className="project-action" title="编辑项目" onClick={() => setEditingProject({ ...p })}><Pencil size={12} /></button>
-                <button className="project-action danger" title="删除项目" onClick={() => setDeletingProject(p)}><Trash2 size={12} /></button>
+                <span className="project-name project-label">{p.name}</span>
+                <button className="project-action" title="编辑项目" aria-label={`编辑项目 ${p.name}`}
+                  onClick={() => setEditingProject({ ...p })}><Pencil size={12} /></button>
+                <button className="project-action danger" title="删除项目" aria-label={`删除项目 ${p.name}`}
+                  onClick={() => setDeletingProject(p)}><Trash2 size={12} /></button>
+                {/* 窄屏图标折叠态：hover / focus 时承载原编辑、删除入口 */}
+                <div className="project-popover" role="group" aria-label={`管理项目 ${p.name}`}>
+                  <button title="编辑项目" onClick={() => setEditingProject({ ...p })}>
+                    <Pencil size={12} /><span>编辑</span>
+                  </button>
+                  <button className="danger" title="删除项目" onClick={() => setDeletingProject(p)}>
+                    <Trash2 size={12} /><span>删除</span>
+                  </button>
+                </div>
               </div>
             ))}
-            <button className="side-add" onClick={() => setProjModal(true)}>+ 新建项目</button>
+            <button className="side-add" title="新建项目" aria-label="新建项目"
+              onClick={() => setProjModal(true)}>
+              <span className="side-add-label">+ 新建项目</span>
+            </button>
           </div>
 
           <div className="sidebar-footer">
-            <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
-              <Settings2 size={17} /> 设置
+            <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} title="设置"
+              onClick={() => setTab('settings')}>
+              <Settings2 size={17} />
+              <span className="nav-label">设置</span>
             </button>
             <div className="mini">本地存储 · 数据仅保存在本机<br/>v0.1.0 MVP</div>
           </div>

@@ -1,0 +1,46 @@
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant GS as GroupedSelect
+    participant FP as FocusPage
+    participant TG as taskGroups 派生
+    participant ST as useStore (Zustand)
+    participant DB as repo/database (Dexie)
+    participant STT as Stats / Reports 页
+
+    U->>GS: 点击触发器
+    GS->>GS: open=true, activeIndex 定位当前值
+    GS-->>U: 展开分组面板（自由专注置顶 / 项目组 / 未分类）
+    U->>GS: ↑↓ 移动 或 点击任务项
+    GS->>GS: 跳过 disabled，更新 activeIndex
+    U->>GS: Enter / 点击确认
+    GS->>FP: onChange(taskId | undefined)
+    FP->>FP: setTaskId → hero 立即显示任务名与项目
+    U->>FP: 点击「开始专注」
+    FP->>ST: startFocus(preset, taskId)
+    ST->>DB: addSession({taskId, plannedMin, startAt, status:running})
+    DB-->>ST: sessionId
+    ST->>ST: savePersistedFocus + set({focus})
+    ST-->>FP: 表盘与按钮切换为进行中；下拉 disabled
+    loop 每秒 tick（App.tsx 全局定时器）
+        ST->>ST: tickFocus() 更新 elapsedSec
+    end
+    alt 到点自动完成
+        ST->>ST: finishFocus('completed')
+    else 用户点「结束」
+        FP->>ST: finishFocus('aborted')
+    end
+    ST->>DB: updateSession(endAt, status, pauseCount)
+    ST->>ST: task = tasks.find(f.taskId)
+    ST->>DB: addEntry({taskId, projectId: task?.projectId, category:'focus', source:'focus', durationSec})
+    opt completed 且任务未完成（现有语义，不改）
+        ST->>DB: completeTask → updateTask(status:'done', completedAt)
+    end
+    ST->>DB: getSessions() + getEntries()
+    DB-->>ST: 最新 sessions / entries
+    ST-->>FP: set({sessions, entries}) → 今日进度与统计刷新
+    FP->>TG: buildTaskOptionGroups(tasks, projects) (useMemo)
+    TG-->>FP: SelectGroup[]（已完成任务不再出现）
+    U->>STT: 切换到统计 / 周报
+    STT->>ST: 读取 entries（本地聚合）
+    STT->>STT: 按 projectId 求和 durationSec → 任务 → tags 三级下钻

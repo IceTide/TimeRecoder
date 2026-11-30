@@ -1,0 +1,151 @@
+classDiagram
+    class Task {
+        +number id
+        +string title
+        +number projectId
+        +TaskStatus status
+        +string[] tags
+        +number createdAt
+    }
+    class Project {
+        +number id
+        +string name
+        +string color
+        +number createdAt
+    }
+    class TimeEntry {
+        +number id
+        +number taskId
+        +number projectId
+        +string category
+        +number startAt
+        +number endAt
+        +number durationSec
+        +string source
+    }
+    class FocusSession {
+        +number id
+        +number taskId
+        +number plannedMin
+        +string status
+    }
+    class FocusState {
+        +number taskId
+        +number plannedMin
+        +number elapsedSec
+        +number segmentStartAt
+        +number pauseCount
+    }
+    class SelectOption {
+        +any value
+        +string label
+        +string[] tags
+        +boolean disabled
+    }
+    class SelectGroup {
+        +string key
+        +string label
+        +string color
+        +SelectOption[] options
+    }
+    class TaskGroupBuilder {
+        <<module>>
+        +buildTaskOptionGroups(tasks, projects) SelectGroup[]
+    }
+    class GroupedSelect {
+        +SelectGroup[] groups
+        +any value
+        +onChange(value)
+        +boolean disabled
+        -boolean open
+        -number activeIndex
+        +toggle()
+        +moveActive(delta)
+        +commitActive()
+        +close()
+        +onKeyDown(e)
+        +onDocumentMouseDown(e)
+    }
+    class ClockDisplayModel {
+        +string hh
+        +string mm
+        +string ss
+        +string primary
+        +string secondary
+        +string ariaLabel
+    }
+    class ClockTag {
+        <<component>>
+        -number now
+        +render() ClockDisplayModel
+    }
+    class RingInfo {
+        +number remainSec
+        +string remainText
+        +string statusText
+        +number progress
+    }
+    class CurrentTaskInfo {
+        +string title
+        +string projectName
+        +string color
+        +boolean isFree
+    }
+    class GoalInfo {
+        +number focusedMin
+        +number goalMin
+        +number pct
+        +boolean reached
+    }
+    class FocusHeroInfoBlock {
+        +RingInfo ring
+        +CurrentTaskInfo currentTask
+        +GoalInfo goal
+    }
+    class FocusPage {
+        <<component>>
+        -number taskId
+        -number preset
+        +handleStart()
+        +handleFinish()
+        +render()
+    }
+    class Store {
+        <<zustand>>
+        +startFocus(plannedMin, taskId)
+        +finishFocus(status)
+        +tickFocus()
+    }
+    class Repo {
+        <<module db/database>>
+        +addSession(input) number
+        +updateSession(id, changes)
+        +addEntry(entry) number
+        +getEntries() TimeEntry[]
+        +getSessions() FocusSession[]
+    }
+    class StatsConsumer {
+        <<page>>
+        +groupByProject(entries)
+        +drillDown(taskId)
+    }
+
+    Project "1" o-- "0..*" Task : projectId (可选)
+    SelectGroup "1" *-- "0..*" SelectOption : contains
+    TaskGroupBuilder ..> Task : reads
+    TaskGroupBuilder ..> Project : reads
+    TaskGroupBuilder ..> SelectGroup : produces
+    FocusPage --> GroupedSelect : uses (taskId)
+    FocusPage --> TaskGroupBuilder : useMemo
+    FocusPage --> FocusHeroInfoBlock : renders
+    FocusPage --> Store : startFocus/finishFocus
+    FocusHeroInfoBlock *-- RingInfo
+    FocusHeroInfoBlock *-- CurrentTaskInfo
+    FocusHeroInfoBlock *-- GoalInfo
+    ClockTag ..> ClockDisplayModel : derives
+    Store --> Repo : persists
+    Repo ..> TimeEntry : writes
+    Repo ..> FocusSession : writes
+    StatsConsumer ..> TimeEntry : reads (本地聚合)
+    StatsConsumer ..> Task : tags 下钻
+    StatsConsumer ..> Project : 分组标题

@@ -108,6 +108,8 @@ function registerShortcuts() {
 }
 
 app.whenReady().then(() => {
+  // 移除 Electron 默认应用菜单（File/Edit/View/Window/Help），只保留托盘与全局快捷键入口
+  Menu.setApplicationMenu(null)
   createWindow()
   createTray()
   registerShortcuts()
