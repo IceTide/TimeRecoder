@@ -26,9 +26,58 @@ const TYPE_META: Record<EventType, { label: string; color: string; bg: string }>
   break: { label: '休息', color: 'var(--cat-admin)', bg: 'color-mix(in oklch, var(--cat-admin) 13%, transparent)' },
 }
 
-const HOURS = Array.from({ length: 16 }, (_, i) => i + 7) // 07:00 - 22:00
-const ROW_HEIGHT = 52 // 与 .tl-row 的 min-height 保持一致
+const TIMELINE_START_HOUR = 7
+const TIMELINE_END_HOUR = 23
+const HOURS = Array.from(
+  { length: TIMELINE_END_HOUR - TIMELINE_START_HOUR },
+  (_, i) => i + TIMELINE_START_HOUR,
+) // 07:00 - 22:00
+const ROW_HEIGHT = 52 // 每小时行高（px）；拖拽换算：60 分钟 = ROW_HEIGHT
+const PX_PER_MINUTE = ROW_HEIGHT / 60
+const TIMELINE_HEIGHT = (TIMELINE_END_HOUR - TIMELINE_START_HOUR) * ROW_HEIGHT
+const MIN_BLOCK_HEIGHT = 38 // 30 分钟日程仍可容纳标题与时间
 const DRAG_SNAP_MIN = 5
+
+interface LaidOutEvent {
+  event: CalendarEvent
+  lane: number
+  laneCount: number
+}
+
+/**
+ * 为时间上重叠的日程分配并排车道，避免绝对定位后互相遮挡。
+ * 输入需按 startAt 升序排列。
+ */
+function layoutDayEvents(list: CalendarEvent[]): LaidOutEvent[] {
+  const result: LaidOutEvent[] = []
+  let cluster: LaidOutEvent[] = []
+  let lanes: number[] = []
+  let clusterEnd = Number.NEGATIVE_INFINITY
+
+  const flush = () => {
+    for (const item of cluster) item.laneCount = lanes.length
+    cluster = []
+    lanes = []
+    clusterEnd = Number.NEGATIVE_INFINITY
+  }
+
+  for (const event of list) {
+    if (cluster.length > 0 && event.startAt >= clusterEnd) flush()
+    let lane = lanes.findIndex((laneEnd) => laneEnd <= event.startAt)
+    if (lane < 0) {
+      lane = lanes.length
+      lanes.push(event.endAt)
+    } else {
+      lanes[lane] = event.endAt
+    }
+    clusterEnd = Math.max(clusterEnd, event.endAt)
+    const item: LaidOutEvent = { event, lane, laneCount: 1 }
+    cluster.push(item)
+    result.push(item)
+  }
+  flush()
+  return result
+}
 
 const emptyEvent = (day: number): CalendarEvent => ({
   title: '', type: 'task',
@@ -48,9 +97,19 @@ export default function SchedulePage({ onToast }: Props) {
   const dragRef = useRef<DragState | null>(null)
   const dragging = !!drag
 
+  const dayStart = startOfDay(day).getTime()
+  const windowStart = dayStart + TIMELINE_START_HOUR * 3600_000
+  const windowEnd = dayStart + TIMELINE_END_HOUR * 3600_000
+
   const dayEvents = useMemo(() => events
-    .filter((e) => e.startAt >= startOfDay(day).getTime() && e.startAt < startOfDay(day).getTime() + 86400_000)
-    .sort((a, b) => a.startAt - b.startAt), [events, day])
+    .filter((e) => e.startAt >= dayStart && e.startAt < dayStart + 86400_000)
+    .sort((a, b) => a.startAt - b.startAt), [events, dayStart])
+
+  // 时间轴只展示 07:00-23:00；每个日程只保留一次，重叠的并排显示
+  const visibleEvents = useMemo(
+    () => layoutDayEvents(dayEvents.filter((e) => e.startAt < windowEnd && e.endAt > windowStart)),
+    [dayEvents, windowStart, windowEnd],
+  )
 
   const now = Date.now()
   const totalPlannedMin = dayEvents.reduce((s, e) => s + (e.endAt - e.startAt) / 60000, 0)
@@ -76,13 +135,15 @@ export default function SchedulePage({ onToast }: Props) {
       setDrag(null)
       if (!current || current.deltaMin === 0) return
       const shift = current.deltaMin * 60_000
-      const startAt = current.startAt + shift
-      const endAt = current.mode === 'resize'
+      const isResize = current.mode === 'resize'
+      // 拉伸只改变结束时间，起点保持不动；移动才整体平移。
+      const startAt = isResize ? current.startAt : current.startAt + shift
+      const endAt = isResize
         ? Math.max(current.startAt + 15 * 60_000, current.endAt + shift)
         : current.endAt + shift
       if (startAt === current.startAt && endAt === current.endAt) return
       await useStore.getState().updateEvent(current.id, { startAt, endAt })
-      onToast(current.mode === 'move' ? '日程时间已调整' : '日程时长已调整')
+      onToast(isResize ? '日程时长已调整' : '日程时间已调整')
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -106,8 +167,21 @@ export default function SchedulePage({ onToast }: Props) {
     onToast('已按该日程时长开始专注')
   }
 
+  /** 点击时间轴空白处，按 5 分钟吸附创建一小时日程。 */
+  const createEventAt = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.ev-block')) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const rawMinutes = Math.round((e.clientY - rect.top) / PX_PER_MINUTE / DRAG_SNAP_MIN) * DRAG_SNAP_MIN
+    const maxStart = (TIMELINE_END_HOUR - TIMELINE_START_HOUR) * 60 - 60
+    const minutes = Math.max(0, Math.min(rawMinutes, maxStart))
+    const next = emptyEvent(day)
+    next.startAt = windowStart + minutes * 60_000
+    next.endAt = next.startAt + 3600_000
+    setEditing(next)
+  }
+
   const beginDrag = (e: ReactPointerEvent<HTMLDivElement>, event: CalendarEvent) => {
-    if (!event.id || (e.target as HTMLElement).closest('button')) return
+    if (e.button !== 0 || !event.id || (e.target as HTMLElement).closest('button')) return
     const rect = e.currentTarget.getBoundingClientRect()
     const next: DragState = {
       id: event.id,
@@ -200,51 +274,56 @@ export default function SchedulePage({ onToast }: Props) {
               <div className="timeline-hint-sub">点击时间轴的空白处快速添加，或导入 .ics 日历</div>
             </div>
           )}
-          {HOURS.map((h) => {
-            const hs = startOfDay(day).getTime() + h * 3600_000
-            const he = hs + 3600_000
-            const hourEvents = dayEvents.filter((e) => e.startAt < he && e.endAt > hs)
-            const activeDrag = drag
-            return (
-              <div className="tl-row" key={h}>
-                <div className="tl-hour">{String(h).padStart(2, '0')}:00</div>
-                <div className="tl-cells">
-                  {hourEvents.map((e) => {
-                    const meta = TYPE_META[e.type]
-                    const isNow = now >= e.startAt && now < e.endAt
-                    const active = activeDrag?.id === e.id
-                    const shift = active && activeDrag ? activeDrag.deltaMin * 60_000 : 0
-                    const shownStart = e.startAt + shift
-                    const shownEnd = active && activeDrag?.mode === 'resize'
-                      ? Math.max(e.startAt + 15 * 60_000, e.endAt + shift)
-                      : e.endAt + shift
-                    return (
-                      <div
-                        key={e.id}
-                        className={`ev-block ${isNow ? 'now' : ''} ${active ? 'dragging' : ''} ${active && activeDrag?.mode === 'resize' ? 'resizing' : ''}`}
-                        style={{
-                          borderLeftColor: meta.color, background: meta.bg,
-                          transform: active && activeDrag?.mode === 'move' ? `translateY(${activeDrag.deltaMin * ROW_HEIGHT / 60}px)` : undefined,
-                          zIndex: active ? 5 : undefined,
-                        }}
-                        onPointerDown={(ev) => beginDrag(ev, e)}
-                        title="拖动主体移动时间 · 拖动底部边缘调整时长"
-                      >
-                        <div className="ev-t">{e.title} {isNow && <span style={{ fontSize: 10, color: meta.color }}>· 进行中</span>}</div>
-                        <div className="ev-time">{fmtTime(shownStart)} - {fmtTime(shownEnd)} · {meta.label}</div>
-                        <button className="icon-btn ev-del" title="按此时长开始专注" onClick={() => beginFocus(e)}><Play size={14} /></button>
-                        <button className="icon-btn ev-del" title="编辑" style={{ right: 34 }} onClick={() => setEditing({ ...e })}><span style={{ fontSize: 13 }}>✎</span></button>
-                        <button className="icon-btn ev-del" title="删除" style={{ right: 4 }} onClick={async () => { await deleteEvent(e.id!); onToast('日程已删除') }}><Trash2 size={13} /></button>
-                      </div>
-                    )
-                  })}
-                  {hourEvents.length === 0 && <div style={{ height: 40 }} onClick={() => {
-                    const ev = emptyEvent(day); ev.startAt = hs; ev.endAt = he; setEditing(ev)
-                  }} />}
-                </div>
+          <div className="tl-body">
+            <div className="tl-gutter">
+              {HOURS.map((h) => <div className="tl-hour" key={h}>{String(h).padStart(2, '0')}:00</div>)}
+            </div>
+            <div className="tl-track" style={{ height: TIMELINE_HEIGHT + MIN_BLOCK_HEIGHT }} onPointerDown={createEventAt}>
+              <div className="tl-slot-stack" style={{ height: TIMELINE_HEIGHT }}>
+                {HOURS.map((h) => <div className="tl-slot" key={h} data-hour={h} />)}
               </div>
-            )
-          })}
+              {visibleEvents.map(({ event: e, lane, laneCount }) => {
+                const meta = TYPE_META[e.type]
+                const isNow = now >= e.startAt && now < e.endAt
+                const active = drag?.id === e.id
+                const activeDrag = drag
+                const shift = active && activeDrag ? activeDrag.deltaMin * 60_000 : 0
+                const isResize = active && activeDrag?.mode === 'resize'
+                // 拉伸预览：起点固定，只更新结束时间；移动预览才整体平移。
+                const shownStart = isResize ? e.startAt : e.startAt + shift
+                const shownEnd = isResize
+                  ? Math.max(e.startAt + 15 * 60_000, e.endAt + shift)
+                  : e.endAt + shift
+                // 顶边/高度直接由时间换算，和拖拽的 ROW_HEIGHT/60 换算保持一致
+                const rawTop = ((shownStart - windowStart) / 60_000) * PX_PER_MINUTE
+                const top = Math.max(0, Math.min(rawTop, TIMELINE_HEIGHT))
+                const rawBottom = ((shownEnd - windowStart) / 60_000) * PX_PER_MINUTE
+                const height = Math.max(MIN_BLOCK_HEIGHT, Math.min(rawBottom, TIMELINE_HEIGHT + MIN_BLOCK_HEIGHT) - top)
+                const compact = height < 52
+                return (
+                  <div
+                    key={e.id}
+                    className={`ev-block ${compact ? 'compact' : ''} ${isNow ? 'now' : ''} ${active ? 'dragging' : ''} ${active && activeDrag?.mode === 'resize' ? 'resizing' : ''}`}
+                    style={{
+                      borderLeftColor: meta.color, background: meta.bg,
+                      top, height,
+                      left: `calc(${(lane / laneCount) * 100}% + 3px)`,
+                      width: `calc(${100 / laneCount}% - 6px)`,
+                      zIndex: active ? 5 : 1,
+                    }}
+                    onPointerDown={(ev) => beginDrag(ev, e)}
+                    title="拖动主体移动时间 · 拖动底部边缘调整时长"
+                  >
+                    <div className="ev-t">{e.title} {isNow && <span style={{ fontSize: 10, color: meta.color }}>· 进行中</span>}</div>
+                    <div className="ev-time">{fmtTime(shownStart)} - {fmtTime(shownEnd)} · {meta.label}</div>
+                    <button className="icon-btn ev-del" title="按此时长开始专注" style={{ right: 56 }} onClick={() => beginFocus(e)}><Play size={14} /></button>
+                    <button className="icon-btn ev-del" title="编辑" style={{ right: 30 }} onClick={() => setEditing({ ...e })}><span style={{ fontSize: 13 }}>✎</span></button>
+                    <button className="icon-btn ev-del" title="删除" style={{ right: 4 }} onClick={async () => { await deleteEvent(e.id!); onToast('日程已删除') }}><Trash2 size={13} /></button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 8 }}>
