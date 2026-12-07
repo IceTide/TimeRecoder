@@ -1,0 +1,268 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="TimeRecoder 专注页现代化参考图，1440×900，空闲态">
+  <style>
+    svg { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .t-title { fill: #EDEEF0; font-size: 26px; font-weight: 600; letter-spacing: -0.4px; }
+    .t-sub { fill: #747A83; font-size: 13px; font-weight: 400; }
+    .t-card { fill: #EDEEF0; font-size: 16px; font-weight: 600; }
+    .t-body { fill: #EDEEF0; font-size: 14px; font-weight: 400; }
+    .t-body-m { fill: #A6ABB3; font-size: 14px; font-weight: 400; }
+    .t-label { fill: #747A83; font-size: 11px; font-weight: 400; }
+    .t-label-m { fill: #A6ABB3; font-size: 12px; font-weight: 400; }
+    .t-num { fill: #F2F3F5; font-size: 88px; font-weight: 500; letter-spacing: -3px; font-variant-numeric: tabular-nums; }
+    .t-val { fill: #EDEEF0; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+    .t-accent { fill: #8B8AF0; }
+    .t-green { fill: #6FB98F; }
+    .t-amber { fill: #D6A15C; }
+    .t-dark { fill: #15171A; }
+    .num { font-variant-numeric: tabular-nums; }
+  </style>
+
+  <!-- 画布 -->
+  <rect width="1440" height="900" fill="#15171A"/>
+
+  <!-- ============ 侧边栏 ============ -->
+  <rect x="0" y="0" width="232" height="900" fill="#1A1C20"/>
+  <line x1="231.5" y1="0" x2="231.5" y2="900" stroke="#2A2D33"/>
+
+  <!-- 品牌 -->
+  <rect x="24" y="24" width="32" height="32" rx="9" fill="#262A31"/>
+  <text x="40" y="46" text-anchor="middle" class="t-body t-accent" style="font-size:17px;font-weight:600">T</text>
+  <text x="66" y="37" class="t-body" style="font-size:14px;font-weight:600">TimeRecoder</text>
+  <text x="66" y="54" class="t-label">专注 · 记录 · 复盘</text>
+
+  <!-- 导航：专注模式 / 日程安排 / 待办任务 / 时间统计 / 周报生成 / 客户报告 / 效率洞察 -->
+  <rect x="12" y="88" width="208" height="38" rx="8" fill="#26292F"/>
+  <rect x="12" y="96" width="3" height="22" rx="1.5" fill="#8B8AF0"/>
+  <g transform="translate(28,98)" stroke="#8B8AF0" stroke-width="1.5" fill="none" stroke-linecap="round">
+    <circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2" fill="#8B8AF0" stroke="none"/>
+  </g>
+  <text x="54" y="113" class="t-body">专注模式</text>
+
+  <g transform="translate(28,140)" stroke="#747A83" stroke-width="1.5" fill="none" stroke-linejoin="round">
+    <rect x="2" y="3" width="12" height="11" rx="2"/><line x1="2" y1="7" x2="14" y2="7"/><line x1="6" y1="1" x2="6" y2="5"/><line x1="10" y1="1" x2="10" y2="5"/>
+  </g>
+  <text x="54" y="155" class="t-body-m">日程安排</text>
+
+  <g transform="translate(28,182)" stroke="#747A83" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="2" y="2" width="12" height="12" rx="3"/><path d="M5 8 L7 10 L11 6"/>
+  </g>
+  <text x="54" y="197" class="t-body-m">待办任务</text>
+
+  <g transform="translate(28,224)" stroke="#747A83" stroke-width="1.5" fill="none" stroke-linecap="round">
+    <line x1="3" y1="14" x2="3" y2="8"/><line x1="8" y1="14" x2="8" y2="3"/><line x1="13" y1="14" x2="13" y2="10"/>
+  </g>
+  <text x="54" y="239" class="t-body-m">时间统计</text>
+
+  <g transform="translate(28,266)" stroke="#747A83" stroke-width="1.5" fill="none" stroke-linejoin="round">
+    <path d="M3 2 h8 l3 3 v11 h-11 z"/><path d="M11 2 v3 h3"/><line x1="6" y1="9" x2="11" y2="9"/><line x1="6" y1="12" x2="11" y2="12"/>
+  </g>
+  <text x="54" y="281" class="t-body-m">周报生成</text>
+
+  <g transform="translate(28,308)" stroke="#747A83" stroke-width="1.5" fill="none">
+    <circle cx="6" cy="6" r="3.2"/><circle cx="12" cy="9" r="2.5"/><path d="M1 14 q5-4 10 0" stroke-linecap="round"/>
+  </g>
+  <text x="54" y="323" class="t-body-m">客户报告</text>
+
+  <g transform="translate(28,350)" stroke="#747A83" stroke-width="1.5" fill="none" stroke-linejoin="round">
+    <path d="M8 1 L10 6 L15 8 L10 10 L8 15 L6 10 L1 8 L6 6 Z"/>
+  </g>
+  <text x="54" y="365" class="t-body-m">效率洞察</text>
+
+  <!-- 项目 -->
+  <text x="28" y="404" class="t-label">项目</text>
+  <circle cx="30" cy="424" r="4" fill="#8B8AF0"/><text x="46" y="429" class="t-body-m">产品设计</text>
+  <circle cx="30" cy="458" r="4" fill="#C98B6B"/><text x="46" y="463" class="t-body-m">客户 A</text>
+  <circle cx="30" cy="492" r="4" fill="#6FB98F"/><text x="46" y="497" class="t-body-m">学习</text>
+  <rect x="20" y="512" width="192" height="32" rx="8" fill="none" stroke="#2A2D33"/>
+  <text x="116" y="533" text-anchor="middle" class="t-label">+ 新建项目</text>
+
+  <!-- 侧栏底部 -->
+  <line x1="12" y1="830" x2="220" y2="830" stroke="#2A2D33"/>
+  <g transform="translate(28,844)" stroke="#747A83" stroke-width="1.5" fill="none">
+    <circle cx="8" cy="8" r="3"/><path d="M8 1.5 v2 M8 12.5 v2 M1.5 8 h2 M12.5 8 h2 M3.4 3.4 l1.4 1.4 M11.2 11.2 l1.4 1.4 M12.6 3.4 l-1.4 1.4 M4.8 11.2 l-1.4 1.4" stroke-linecap="round"/>
+  </g>
+  <text x="54" y="867" class="t-body-m">设置</text>
+  <text x="28" y="888" class="t-label">本地存储 · 数据仅保存在本机</text>
+
+  <!-- ============ 顶栏 ============ -->
+  <rect x="232" y="0" width="1208" height="60" fill="#1A1C20"/>
+  <line x1="232" y1="59.5" x2="1440" y2="59.5" stroke="#2A2D33"/>
+  <text x="272" y="36" class="t-body">2026年12月7日 星期日</text>
+  <text x="448" y="36" class="t-label">把时间花在重要的事上</text>
+
+  <text x="1010" y="36" class="t-body num" style="font-size:15px;font-weight:600">10:36</text>
+  <text x="1054" y="36" class="t-label num">:36</text>
+
+  <rect x="1096" y="16" width="132" height="28" rx="14" fill="#22252A" stroke="#2C3036"/>
+  <circle cx="1113" cy="30" r="3" fill="#8B8AF0"/>
+  <text x="1124" y="34" class="t-label-m">今日专注 2h11m</text>
+
+  <rect x="1240" y="16" width="168" height="28" rx="14" fill="#22252A" stroke="#2C3036"/>
+  <circle cx="1257" cy="30" r="3" fill="#6FB98F"/>
+  <text x="1268" y="34" class="t-label-m">自动追踪中 · 产品设计</text>
+
+  <!-- ============ 内容区 ============ -->
+  <rect x="232" y="60" width="1208" height="840" fill="#15171A"/>
+  <text x="280" y="112" class="t-title">专注模式</text>
+  <text x="280" y="138" class="t-sub">选定一件事，屏蔽干扰，把时间完整地交给它</text>
+  <line x1="280" y1="158" x2="1392" y2="158" stroke="#26292E"/>
+
+  <!-- ===== 左列：计时主卡（与右列等高，底部同为 838） ===== -->
+  <rect x="280" y="178" width="560" height="660" rx="16" fill="#1E2126" stroke="#2A2E34"/>
+
+  <!-- 状态 -->
+  <rect x="308" y="206" width="80" height="26" rx="13" fill="#262A31"/>
+  <text x="348" y="223" text-anchor="middle" class="t-label-m">准备开始</text>
+  <text x="812" y="223" text-anchor="end" class="t-label">预计 25 分钟</text>
+
+  <!-- 大数字计时 + 线性进度（替代旧大圆环） -->
+  <text x="308" y="266" class="t-label">剩余时间</text>
+  <text x="308" y="348" class="t-num">25:00</text>
+  <rect x="308" y="372" width="504" height="4" rx="2" fill="#30343A"/>
+  <circle cx="311" cy="374" r="3" fill="#8B8AF0"/>
+  <text x="812" y="388" text-anchor="end" class="t-label num">0%</text>
+
+  <!-- 当前任务 -->
+  <rect x="308" y="414" width="504" height="56" rx="10" fill="#191B1F" stroke="#26292E"/>
+  <circle cx="330" cy="442" r="8" fill="none" stroke="#8B8AF0" stroke-width="1.5"/>
+  <circle cx="330" cy="442" r="2.5" fill="#8B8AF0"/>
+  <text x="350" y="438" class="t-label">当前任务</text>
+  <text x="350" y="458" class="t-body">自由专注 · 未关联任务</text>
+
+  <!-- 今日目标 -->
+  <text x="308" y="500" class="t-label-m">今日专注目标</text>
+  <text x="812" y="500" text-anchor="end" class="t-body t-accent num" style="font-weight:500">100%</text>
+  <rect x="308" y="512" width="504" height="6" rx="3" fill="#30343A"/>
+  <rect x="308" y="512" width="504" height="6" rx="3" fill="#8B8AF0"/>
+  <text x="308" y="542" class="t-body-m num"><tspan class="t-accent" style="font-weight:600">131</tspan> / 120 分钟</text>
+  <text x="812" y="542" text-anchor="end" class="t-label-m t-green">已达成 · 保持</text>
+
+  <line x1="308" y1="562" x2="812" y2="562" stroke="#2A2E34"/>
+
+  <!-- 今日概览（已从右栏移入左卡，避免左右高度差） -->
+  <circle cx="316" cy="582" r="6" fill="none" stroke="#747A83" stroke-width="1.3"/>
+  <path d="M316 578 v4 l3 2" fill="none" stroke="#747A83" stroke-width="1.3" stroke-linecap="round"/>
+  <text x="330" y="586" class="t-label-m">今日概览</text>
+  <line x1="430" y1="608" x2="430" y2="650" stroke="#26292E"/>
+  <line x1="556" y1="608" x2="556" y2="650" stroke="#26292E"/>
+  <line x1="682" y1="608" x2="682" y2="650" stroke="#26292E"/>
+  <text x="308" y="618" class="t-label">专注时长</text>
+  <text x="434" y="618" class="t-label">完成专注</text>
+  <text x="560" y="618" class="t-label">待办剩余</text>
+  <text x="686" y="618" class="t-label">日期</text>
+  <text x="308" y="646" class="t-val t-accent">2小时11分</text>
+  <text x="434" y="646" class="t-val num">2 次</text>
+  <text x="560" y="646" class="t-val num">1 项</text>
+  <text x="686" y="646" class="t-val">12月7日</text>
+
+  <!-- 专注守护提示（条件显示，此处展示命中态） -->
+  <rect x="308" y="674" width="504" height="36" rx="8" fill="#D6A15C" fill-opacity="0.08" stroke="#D6A15C" stroke-opacity="0.22"/>
+  <circle cx="326" cy="692" r="3" fill="#D6A15C"/>
+  <text x="340" y="696" class="t-label-m t-amber">本次专注已检测到 2 次干扰 · 最近：微博</text>
+
+  <!-- 主操作 -->
+  <rect x="308" y="736" width="504" height="44" rx="10" fill="#8B8AF0"/>
+  <path d="M512 748 L524 758 L512 768 Z" fill="#15171A"/>
+  <text x="560" y="763" text-anchor="middle" class="t-body" style="font-weight:600;fill:#15171A">开始专注</text>
+
+  <text x="560" y="808" text-anchor="middle" class="t-label">一次只做一件事 · 把时间交给重要的事</text>
+
+  <!-- ===== 右列 1：时长设置 ===== -->
+  <rect x="864" y="178" width="528" height="320" rx="16" fill="#1E2126" stroke="#2A2E34"/>
+  <text x="888" y="214" class="t-card">时长设置</text>
+  <text x="888" y="236" class="t-label">选择预设时长或关联任务</text>
+
+  <text x="888" y="270" class="t-label">预设时长</text>
+  <rect x="888" y="282" width="154" height="52" rx="10" fill="#8B8AF0" fill-opacity="0.14" stroke="#8B8AF0"/>
+  <rect x="1050" y="282" width="154" height="52" rx="10" fill="#23262B" stroke="#2C3036"/>
+  <rect x="1212" y="282" width="154" height="52" rx="10" fill="#23262B" stroke="#2C3036"/>
+  <text x="965" y="308" text-anchor="middle" class="t-val t-accent num">25</text>
+  <text x="1127" y="308" text-anchor="middle" class="t-val num">50</text>
+  <text x="1289" y="308" text-anchor="middle" class="t-val num">90</text>
+  <text x="965" y="326" text-anchor="middle" class="t-label">分钟</text>
+  <text x="1127" y="326" text-anchor="middle" class="t-label">分钟</text>
+  <text x="1289" y="326" text-anchor="middle" class="t-label">分钟</text>
+
+  <text x="888" y="366" class="t-label">关联任务</text>
+  <rect x="888" y="378" width="480" height="44" rx="10" fill="#191B1F" stroke="#2C3036"/>
+  <circle cx="906" cy="400" r="4" fill="#6FB98F"/>
+  <text x="920" y="405" class="t-body">撰写 Q4 复盘报告</text>
+  <path d="M1344 397 L1349 402 L1354 397" fill="none" stroke="#747A83" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="888" y="442" class="t-label">完成整段专注将自动标记任务为完成</text>
+  <text x="888" y="466" class="t-label">预设时长可在「设置」中自定义</text>
+
+  <!-- ===== 右列 2：环境音 ===== -->
+  <rect x="864" y="514" width="528" height="260" rx="16" fill="#1E2126" stroke="#2A2E34"/>
+  <text x="888" y="548" class="t-card">环境音</text>
+  <rect x="1292" y="532" width="76" height="24" rx="12" fill="#23262B"/>
+  <circle cx="1307" cy="544" r="3" fill="#747A83"/>
+  <text x="1317" y="548" class="t-label-m">待机</text>
+  <text x="888" y="570" class="t-label">实时合成，无需联网 · 帮你屏蔽杂音</text>
+
+  <!-- 场景 3×2 -->
+  <rect x="888" y="586" width="154" height="58" rx="10" fill="#8B8AF0" fill-opacity="0.12" stroke="#8B8AF0"/>
+  <rect x="1050" y="586" width="154" height="58" rx="10" fill="#23262B" stroke="#2C3036"/>
+  <rect x="1212" y="586" width="154" height="58" rx="10" fill="#23262B" stroke="#2C3036"/>
+  <rect x="888" y="652" width="154" height="58" rx="10" fill="#23262B" stroke="#2C3036"/>
+  <rect x="1050" y="652" width="154" height="58" rx="10" fill="#23262B" stroke="#2C3036"/>
+  <rect x="1212" y="652" width="154" height="58" rx="10" fill="#23262B" stroke="#2C3036"/>
+
+  <!-- 雨声 -->
+  <g transform="translate(945,596)" fill="none" stroke="#8B8AF0" stroke-width="1.3" stroke-linecap="round">
+    <path d="M12 10 q3-5 8-5 q5 0 7 5 q4 0 4 4 h-31 q0-4 4-4 z"/>
+    <line x1="9" y1="17" x2="7" y2="21"/><line x1="18" y1="17" x2="16" y2="21"/><line x1="27" y1="17" x2="25" y2="21"/>
+  </g>
+  <text x="965" y="632" text-anchor="middle" class="t-label-m t-accent">雨声</text>
+  <!-- 海浪 -->
+  <g transform="translate(1107,603)" fill="none" stroke="#747A83" stroke-width="1.4" stroke-linecap="round">
+    <path d="M0 5 q8-7 16 0 t16 0"/><path d="M0 12 q8-7 16 0 t16 0"/>
+  </g>
+  <text x="1127" y="632" text-anchor="middle" class="t-label-m">海浪</text>
+  <!-- 溪流 -->
+  <g transform="translate(1269,601)" fill="none" stroke="#747A83" stroke-width="1.4" stroke-linecap="round">
+    <path d="M0 4 q8-6 16 0 t16 0"/><path d="M2 11 q8-6 16 0 t14 0"/><path d="M0 18 q8-6 16 0 t16 0"/>
+  </g>
+  <text x="1289" y="632" text-anchor="middle" class="t-label-m">溪流</text>
+  <!-- 森林 -->
+  <g transform="translate(957,662)" fill="none" stroke="#747A83" stroke-width="1.3" stroke-linejoin="round">
+    <path d="M8 0 L2 10 h12 Z"/><path d="M8 5 L0 17 h16 Z"/><line x1="23" y1="6" x2="29" y2="17" stroke-linecap="round"/>
+  </g>
+  <text x="965" y="698" text-anchor="middle" class="t-label-m">森林</text>
+  <!-- 咖啡馆 -->
+  <g transform="translate(1117,664)" fill="none" stroke="#747A83" stroke-width="1.3" stroke-linejoin="round">
+    <path d="M2 2 h16 v10 a6 6 0 0 1-6 6 h-4 a6 6 0 0 1-6-6 z"/><path d="M18 5 h3 a4 4 0 0 1 0 8 h-3"/>
+  </g>
+  <text x="1127" y="698" text-anchor="middle" class="t-label-m">咖啡馆</text>
+  <!-- 白噪音 -->
+  <g transform="translate(1281,664)" fill="none" stroke="#747A83" stroke-width="1.3" stroke-linecap="round">
+    <circle cx="8" cy="10" r="2" fill="#747A83" stroke="none"/>
+    <path d="M4 6 a6 6 0 0 0 0 8 M12 6 a6 6 0 0 1 0 8"/>
+    <path d="M1 3 a10 10 0 0 0 0 14 M15 3 a10 10 0 0 1 0 14"/>
+  </g>
+  <text x="1289" y="698" text-anchor="middle" class="t-label-m">白噪音</text>
+
+  <!-- 播放 / 波形 / 音量 -->
+  <circle cx="906" cy="744" r="17" fill="#8B8AF0"/>
+  <path d="M901 737 L913 744 L901 751 Z" fill="#15171A"/>
+  <g fill="#4A4F57">
+    <rect x="949" y="741" width="2" height="6" rx="1"/><rect x="955" y="738" width="2" height="12" rx="1"/>
+    <rect x="961" y="735" width="2" height="18" rx="1"/><rect x="967" y="739" width="2" height="10" rx="1"/>
+    <rect x="973" y="742" width="2" height="4" rx="1"/>
+  </g>
+  <g transform="translate(1052,736)" fill="none" stroke="#747A83" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M0 4 h4 l5-4 v16 l-5-4 h-4 z"/><path d="M12 4 a6 6 0 0 1 0 8"/>
+  </g>
+  <rect x="1090" y="743" width="180" height="3" rx="1.5" fill="#30343A"/>
+  <rect x="1090" y="743" width="90" height="3" rx="1.5" fill="#8B8AF0"/>
+  <circle cx="1180" cy="744" r="6" fill="#EDEEF0"/>
+  <text x="1368" y="748" text-anchor="end" class="t-label num">50%</text>
+  <text x="940" y="768" class="t-label">已选择 · 雨声</text>
+
+  <!-- ===== 右列 3：日程入口 ===== -->
+  <rect x="864" y="790" width="528" height="48" rx="10" fill="none" stroke="#2C3036"/>
+  <g transform="translate(972,802)" fill="none" stroke="#747A83" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 4 h12 v9 a5 5 0 0 1-5 5 h-2 a5 5 0 0 1-5-5 z"/><path d="M14 7 h3 a3 3 0 0 1 0 6 h-3"/><path d="M5 1 v2 M9 1 v2"/>
+  </g>
+  <text x="1128" y="819" text-anchor="middle" class="t-label-m">看看今天的日程安排</text>
+  <text x="1250" y="820" text-anchor="middle" class="t-label">→</text>
+</svg>

@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>专注页现代化参考稿 · 1440×900</title>
+<style>
+  /* TimeRecoder 专注页 · 现代视觉方向（静态视觉稿，非应用依赖） */
+  :root{
+    --bg:#15171A; --chrome:#1A1C20; --surface:#1E2126; --inset:#191B1F;
+    --tile:#23262B; --chip:#262A31; --border:#2A2D33; --border-card:#2A2E34;
+    --line:#26292E; --track:#30343A;
+    --text:#EDEEF0; --text-2:#A6ABB3; --text-3:#747A83; --text-strong:#F2F3F5;
+    --accent:#8B8AF0; --accent-soft:rgba(139,138,240,.14); --accent-line:rgba(139,138,240,.55);
+    --green:#6FB98F; --amber:#D6A15C;
+    --r-card:16px; --r-ctl:10px; --r-pill:999px;
+    --font:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#0E1012;font-family:var(--font);color:var(--text);display:flex;justify-content:center;align-items:flex-start;min-height:100vh;padding:16px}
+  #stage{width:1440px;height:900px;flex:none;transform-origin:top center;background:var(--bg);overflow:hidden}
+  .app{display:flex;height:900px}
+
+  /* 侧栏 */
+  .sidebar{width:232px;flex:none;background:var(--chrome);border-right:1px solid var(--border);padding:24px 12px 12px;display:flex;flex-direction:column}
+  .brand{display:flex;align-items:center;gap:10px;padding:0 12px 26px}
+  .logo{width:32px;height:32px;border-radius:9px;background:var(--chip);display:grid;place-items:center;color:var(--accent);font-weight:600;font-size:17px}
+  .brand-name{font-size:14px;font-weight:600;line-height:1.3}
+  .brand-sub{font-size:11px;color:var(--text-3);margin-top:2px}
+  .nav{display:flex;flex-direction:column;gap:4px}
+  .nav-item{height:38px;display:flex;align-items:center;gap:16px;padding:0 16px;border-radius:8px;color:var(--text-2);font-size:14px;position:relative}
+  .nav-item svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5}
+  .nav-item.active{background:#26292F;color:var(--text)}
+  .nav-item.active svg{color:var(--accent)}
+  .nav-item.active::before{content:"";position:absolute;left:0;top:8px;width:3px;height:22px;border-radius:2px;background:var(--accent)}
+  .side-title{font-size:11px;color:var(--text-3);padding:18px 16px 10px}
+  .project{display:flex;align-items:center;gap:14px;height:34px;padding:0 16px;font-size:14px;color:var(--text-2)}
+  .dot{width:8px;height:8px;border-radius:50%;flex:none}
+  .side-add{margin:10px 8px 0;height:32px;border:1px solid var(--border);border-radius:8px;display:grid;place-items:center;font-size:11px;color:var(--text-3)}
+  .side-foot{margin-top:auto;border-top:1px solid var(--border);padding-top:10px}
+  .mini{font-size:11px;color:var(--text-3);padding:12px 16px 0}
+
+  /* 主区 */
+  .main{flex:1;min-width:0;display:flex;flex-direction:column}
+  .topbar{height:60px;flex:none;background:var(--chrome);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 40px}
+  .topbar-left{display:flex;align-items:baseline;gap:16px;font-size:14px}
+  .topbar-left small{color:var(--text-3);font-size:12px}
+  .topbar-right{display:flex;align-items:center;gap:12px}
+  .clock{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+  .clock small{font-size:12px;font-weight:400;color:var(--text-3)}
+  .pill{height:28px;border-radius:var(--r-pill);background:#22252A;border:1px solid #2C3036;display:flex;align-items:center;gap:8px;padding:0 12px;font-size:12px;color:var(--text-2)}
+  .pill .led{width:6px;height:6px;border-radius:50%}
+  .content{flex:1;padding:32px 48px;background:var(--bg)}
+  .page-head{padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:20px}
+  .page-head h1{font-size:26px;font-weight:600;letter-spacing:-.4px}
+  .page-head p{font-size:13px;color:var(--text-3);margin-top:6px}
+  .grid{display:grid;grid-template-columns:560fr 528fr;gap:24px;align-items:stretch}
+  .card{background:var(--surface);border:1px solid var(--border-card);border-radius:var(--r-card);padding:28px 28px 24px}
+  .col-right{display:flex;flex-direction:column;gap:16px;height:660px}
+  .hero-card{height:660px;display:flex;flex-direction:column;padding-bottom:18px}
+
+  /* 左卡 */
+  .status-row{display:flex;align-items:center;justify-content:space-between}
+  .chip{height:26px;border-radius:var(--r-pill);background:var(--chip);display:inline-flex;align-items:center;padding:0 14px;font-size:12px;color:var(--text-2)}
+  .muted{color:var(--text-3);font-size:11px}
+  .timer{margin-top:18px}
+  .timer .label{font-size:11px;color:var(--text-3);margin-bottom:12px}
+  .time{font-size:88px;font-weight:500;letter-spacing:-3px;line-height:1;font-variant-numeric:tabular-nums;color:var(--text-strong)}
+  .track{height:4px;border-radius:2px;background:var(--track);position:relative;margin-top:18px}
+  .track i{position:absolute;left:0;top:-1px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+  .track-pct{text-align:right;font-size:11px;color:var(--text-3);margin-top:8px;font-variant-numeric:tabular-nums}
+  .current{margin-top:20px;height:56px;border-radius:var(--r-ctl);background:var(--inset);border:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 20px}
+  .current .ring{width:16px;height:16px;border:1.5px solid var(--accent);border-radius:50%;position:relative;flex:none}
+  .current .ring::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--accent)}
+  .current .txt{display:flex;flex-direction:column;gap:4px}
+  .goal{margin-top:22px}
+  .goal-head{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--text-2)}
+  .goal-head b{color:var(--accent);font-weight:500;font-variant-numeric:tabular-nums}
+  .goal .bar{height:6px;border-radius:3px;background:var(--track);margin:12px 0 10px;overflow:hidden}
+  .goal .bar i{display:block;height:100%;background:var(--accent);border-radius:3px;width:100%}
+  .goal-read{display:flex;justify-content:space-between;font-size:13px;color:var(--text-2);font-variant-numeric:tabular-nums}
+  .goal-read b{color:var(--accent);font-weight:600}
+  .goal-read .ok{color:var(--green);font-size:12px}
+  .divider{height:1px;background:#2A2E34;margin:16px 0 14px}
+  .overview-title{font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:8px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);margin-top:20px}
+  .stat{padding-left:14px;border-left:1px solid var(--line)}
+  .stat:first-child{padding-left:0;border-left:none}
+  .stat span{display:block;font-size:11px;color:var(--text-3)}
+  .stat strong{display:block;font-size:16px;font-weight:500;margin-top:10px;font-variant-numeric:tabular-nums}
+  .stat strong.accent{color:var(--accent)}
+  .guard{margin-top:20px;height:36px;border-radius:8px;background:rgba(214,161,92,.08);border:1px solid rgba(214,161,92,.22);display:flex;align-items:center;gap:12px;padding:0 16px;color:var(--amber);font-size:12px}
+  .guard .led{width:6px;height:6px;border-radius:50%;background:var(--amber)}
+  .primary{margin-top:20px;height:44px;border-radius:var(--r-ctl);background:var(--accent);color:#15171A;font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:10px}
+  .primary .play{width:0;height:0;border-left:8px solid #15171A;border-top:6px solid transparent;border-bottom:6px solid transparent}
+  .ambient{margin-top:auto;text-align:center;font-size:11px;color:var(--text-3)}
+
+  /* 右卡 */
+  .card-title{font-size:16px;font-weight:600}
+  .card-sub{font-size:12px;color:var(--text-3);margin-top:6px}
+  .settings-card{height:316px}
+  .card-sub{margin-top:4px}
+  .section{margin-top:20px}
+  .section-label{font-size:11px;color:var(--text-3);margin-bottom:12px}
+  .presets{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .preset{height:52px;border-radius:var(--r-ctl);background:var(--tile);border:1px solid #2C3036;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:18px;font-variant-numeric:tabular-nums}
+  .preset small{font-size:10px;color:var(--text-3);margin-top:4px}
+  .preset.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+  .preset.on small{color:var(--text-3)}
+  .select{height:44px;border-radius:var(--r-ctl);background:var(--inset);border:1px solid #2C3036;display:flex;align-items:center;gap:14px;padding:0 16px;font-size:14px}
+  .select .chev{margin-left:auto;color:var(--text-3)}
+  .hint{font-size:11px;color:var(--text-3);margin-top:12px}
+
+  .sound-card{height:264px;padding:18px 24px 10px}
+  .sound-head{display:flex;justify-content:space-between;align-items:center}
+  .state{height:24px;border-radius:var(--r-pill);background:var(--tile);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11px;color:var(--text-2)}
+  .state .led{width:6px;height:6px;border-radius:50%;background:var(--text-3)}
+  .scenes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+  .scene{height:52px;border-radius:var(--r-ctl);background:var(--tile);border:1px solid #2C3036;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--text-2)}
+  .scene.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+  .scene svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.3}
+  .sound-ctl{display:flex;align-items:center;gap:14px;margin-top:16px}
+  .play-btn{width:34px;height:34px;border-radius:50%;background:var(--accent);display:grid;place-items:center;flex:none}
+  .play-btn .play{width:0;height:0;border-left:8px solid #15171A;border-top:6px solid transparent;border-bottom:6px solid transparent}
+  .wave{display:flex;align-items:center;gap:3px;height:20px}
+  .wave i{width:2px;background:#4A4F57;border-radius:1px}
+  .volume{display:flex;align-items:center;gap:8px;margin-left:10px;flex:1}
+  .volume .slider{width:180px;height:3px;border-radius:2px;background:var(--track);position:relative}
+  .volume .slider i{position:absolute;left:0;top:0;height:3px;width:50%;background:var(--accent);border-radius:2px}
+  .volume .slider b{position:absolute;left:50%;top:-5px;width:12px;height:12px;border-radius:50%;background:var(--text);transform:translateX(-50%)}
+  .volume .pct{font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+  .now{font-size:10px;color:var(--text-3);margin-top:8px}
+
+  .schedule{height:48px;border-radius:var(--r-ctl);border:1px solid #2C3036;display:flex;align-items:center;justify-content:center;gap:12px;color:var(--text-2);font-size:14px;margin-top:auto}
+  .schedule .arrow{color:var(--text-3)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><div class="logo">T</div><div><div class="brand-name">TimeRecoder</div><div class="brand-sub">专注 · 记录 · 复盘</div></div></div>
+      <nav class="nav">
+        <div class="nav-item active"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/></svg><span>专注模式</span></div>
+        <div class="nav-item"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 7h12M6 1v4M10 1v4"/></svg><span>日程安排</span></div>
+        <div class="nav-item"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3"/><path d="M5 8l2 2 4-4"/></svg><span>待办任务</span></div>
+        <div class="nav-item"><svg viewBox="0 0 16 16"><path d="M3 14V8M8 14V3M13 14v-4"/></svg><span>时间统计</span></div>
+        <div class="nav-item"><svg viewBox="0 0 16 16"><path d="M3 2h8l3 3v11H3zM11 2v3h3M6 9h5M6 12h5"/></svg><span>周报生成</span></div>
+        <div class="nav-item"><svg viewBox="0 0 16 16"><circle cx="6" cy="6" r="3"/><circle cx="12" cy="9" r="2.5"/><path d="M1 14q5-4 10 0"/></svg><span>客户报告</span></div>
+        <div class="nav-item"><svg viewBox="0 0 16 16"><path d="M8 1l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg><span>效率洞察</span></div>
+      </nav>
+      <div class="side-title">项目</div>
+      <div class="project"><span class="dot" style="background:#8B8AF0"></span>产品设计</div>
+      <div class="project"><span class="dot" style="background:#C98B6B"></span>客户 A</div>
+      <div class="project"><span class="dot" style="background:#6FB98F"></span>学习</div>
+      <div class="side-add">+ 新建项目</div>
+      <div class="side-foot"><div class="nav-item"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/></svg><span>设置</span></div><div class="mini">本地存储 · 数据仅保存在本机</div></div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left"><span>2026年12月7日 星期日</span><small>把时间花在重要的事上</small></div>
+        <div class="topbar-right">
+          <div class="clock">10:36<small>:36</small></div>
+          <div class="pill"><span class="led" style="background:var(--accent)"></span>今日专注 2h11m</div>
+          <div class="pill"><span class="led" style="background:var(--green)"></span>自动追踪中 · 产品设计</div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div class="page-head"><h1>专注模式</h1><p>选定一件事，屏蔽干扰，把时间完整地交给它</p></div>
+        <div class="grid">
+          <!-- 左列 -->
+          <section class="card hero-card">
+            <div class="status-row"><span class="chip">准备开始</span><span class="muted">预计 25 分钟</span></div>
+            <div class="timer"><div class="label">剩余时间</div><div class="time">25:00</div><div class="track"><i></i></div><div class="track-pct">0%</div></div>
+            <div class="current"><span class="ring"></span><span class="txt"><span class="muted">当前任务</span><span>自由专注 · 未关联任务</span></span></div>
+            <div class="goal">
+              <div class="goal-head"><span>今日专注目标</span><b>100%</b></div>
+              <div class="bar"><i></i></div>
+              <div class="goal-read"><span><b>131</b> / 120 分钟</span><span class="ok">已达成 · 保持</span></div>
+            </div>
+            <div class="divider"></div>
+            <div class="overview-title"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M8 4v4l3 2"/></svg>今日概览</div>
+            <div class="stats">
+              <div class="stat"><span>专注时长</span><strong class="accent">2小时11分</strong></div>
+              <div class="stat"><span>完成专注</span><strong>2 次</strong></div>
+              <div class="stat"><span>待办剩余</span><strong>1 项</strong></div>
+              <div class="stat"><span>日期</span><strong>12月7日</strong></div>
+            </div>
+            <div class="guard"><span class="led"></span>本次专注已检测到 2 次干扰 · 最近：微博</div>
+            <div class="primary"><span class="play"></span>开始专注</div>
+            <div class="ambient">一次只做一件事 · 把时间交给重要的事</div>
+          </section>
+
+          <!-- 右列 -->
+          <div class="col-right">
+            <section class="card settings-card">
+              <div class="card-title">时长设置</div><div class="card-sub">选择预设时长或关联任务</div>
+              <div class="section"><div class="section-label">预设时长</div>
+                <div class="presets"><div class="preset on">25<small>分钟</small></div><div class="preset">50<small>分钟</small></div><div class="preset">90<small>分钟</small></div></div>
+              </div>
+              <div class="section"><div class="section-label">关联任务</div>
+                <div class="select"><span class="dot" style="background:var(--green)"></span>撰写 Q4 复盘报告<span class="chev">⌄</span></div>
+                <div class="hint">完成整段专注将自动标记任务为完成</div>
+                <div class="hint">预设时长可在「设置」中自定义</div>
+              </div>
+            </section>
+
+            <section class="card sound-card">
+              <div class="sound-head"><div class="card-title">环境音</div><div class="state"><span class="led"></span>待机</div></div>
+              <div class="card-sub">实时合成，无需联网 · 帮你屏蔽杂音</div>
+              <div class="scenes">
+                <div class="scene on"><svg viewBox="0 0 20 20"><path d="M4 11q3-5 7-5t7 5q3 0 3 3H1q0-3 3-3zM6 15l-1 3M12 15l-1 3M18 15l-1 3"/></svg>雨声</div>
+                <div class="scene"><svg viewBox="0 0 20 20"><path d="M1 7q5-5 10 0t8 0M1 14q5-5 10 0t8 0"/></svg>海浪</div>
+                <div class="scene"><svg viewBox="0 0 20 20"><path d="M1 5q5-4 10 0t8 0M3 11q5-4 10 0t6 0M1 17q5-4 10 0t8 0"/></svg>溪流</div>
+                <div class="scene"><svg viewBox="0 0 20 20"><path d="M8 1L2 11h12zM8 6L0 19h18z"/></svg>森林</div>
+                <div class="scene"><svg viewBox="0 0 20 20"><path d="M2 3h14v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5zM16 6h2a3 3 0 0 1 0 6h-2"/></svg>咖啡馆</div>
+                <div class="scene"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="2"/><path d="M6 6a6 6 0 0 0 0 8M14 6a6 6 0 0 1 0 8M3 3a10 10 0 0 0 0 14M17 3a10 10 0 0 1 0 14"/></svg>白噪音</div>
+              </div>
+              <div class="sound-ctl">
+                <div class="play-btn"><span class="play"></span></div>
+                <div class="wave"><i style="height:6px"></i><i style="height:12px"></i><i style="height:18px"></i><i style="height:10px"></i><i style="height:4px"></i></div>
+                <div class="volume"><div class="slider"><i></i><b></b></div><span class="pct">50%</span></div>
+              </div>
+              <div class="now">已选择 · 雨声</div>
+            </section>
+
+            <div class="schedule">☕ 看看今天的日程安排 <span class="arrow">→</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  // 仅为查看方便：视口不足 1440px 时整体缩放，不影响任何应用代码
+  function fit(){
+    var s = Math.min(1, (window.innerWidth - 32) / 1440);
+    document.getElementById('stage').style.transform = 'scale(' + s + ')';
+  }
+  fit(); window.addEventListener('resize', fit);
+</script>
+</body>
+</html>

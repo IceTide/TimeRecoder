@@ -78,15 +78,16 @@ export default function SoundscapeCard({ onToast }: Props) {
   }
 
   const meta = AMBIENT_SCENES.find((m) => m.id === scene)!
+  const volumePct = Math.round(volume * 100)
 
   return (
     <div className="card card-pad soundscape-card">
       <div className="soundscape-head">
         <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <Radio size={15} style={{ color: 'var(--accent)' }} /> 环境音
+          <Radio size={15} style={{ color: 'var(--accent)' }} aria-hidden="true" /> 环境音
         </div>
         <div className={`soundscape-state ${playing ? 'on' : ''}`}>
-          <span className="soundscape-led" />{playing ? 'PLAYING' : 'STANDBY'}
+          <span className="soundscape-led" aria-hidden="true" />{playing ? '播放中' : '待机'}
         </div>
       </div>
       <div className="card-sub" style={{ marginBottom: 14 }}>实时合成，无需联网 · 帮你屏蔽杂音</div>
@@ -97,7 +98,7 @@ export default function SoundscapeCard({ onToast }: Props) {
           return (
             <button key={m.id} className={`scene-btn ${scene === m.id ? 'active' : ''}`}
               onClick={() => chooseScene(m.id)} title={m.hint}>
-              <Icon size={17} strokeWidth={1.7} />
+              <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
               <span>{m.label}</span>
             </button>
           )
@@ -110,13 +111,14 @@ export default function SoundscapeCard({ onToast }: Props) {
           {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
         </button>
         <div className={`sound-wave ${playing ? 'on' : ''}`} aria-hidden="true">
-          {[0, 1, 2, 3, 4].map((i) => <i key={i} style={{ animationDelay: `${i * 0.11}s` }} />)}
+          {[0, 1, 2, 3, 4].map((i) => <i key={i} />)}
         </div>
         <div className="sound-volume">
-          {volume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
-          <input type="range" min="0" max="100" value={Math.round(volume * 100)}
+          {volume === 0 ? <VolumeX size={14} aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
+          <input type="range" min="0" max="100" value={volumePct}
             onChange={(e) => changeVolume(Number(e.target.value) / 100)}
             aria-label="音量" />
+          <span className="sound-volume-pct">{volumePct}%</span>
         </div>
       </div>
       <div className="soundscape-now">

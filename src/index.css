@@ -1259,3 +1259,537 @@ select option { background: var(--surface-2); color: var(--text); }
 @media (max-width: 640px) {
   .focus-overview-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 10px; }
 }
+
+/* ============================================================
+   专注页 · 现代视觉覆盖层
+   作用域仅限 .focus-page / .content.content-focus / .topbar-focus；
+   不改动 :root，也不影响其他页面。置于文件末尾以靠源序覆盖旧样式。
+   ============================================================ */
+
+/* 内容区：去 HUD 网格，改中性纯色底 */
+.content.content-focus {
+  background: #15171A;
+  padding: 32px 48px 48px;
+}
+
+/* 顶部工具条：P1 收敛，仅专注页挂载 .topbar-focus */
+.topbar-focus {
+  --focus-chrome: #1A1C20;
+  --focus-border: #2A2D33;
+  --focus-text: #EDEEF0;
+  --focus-text-2: #A6ABB3;
+  --focus-text-3: #747A83;
+  --focus-accent: #8B8AF0;
+  --focus-accent-soft: rgba(139, 138, 240, .14);
+  --focus-green: #6FB98F;
+  --focus-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  background: var(--focus-chrome);
+  border-bottom-color: var(--focus-border);
+  font-family: var(--focus-font);
+}
+.topbar-focus .today-label { font-size: 14px; color: var(--focus-text); }
+.topbar-focus .today-label span {
+  font-size: 12px; color: var(--focus-text-3);
+  font-family: var(--focus-font); font-weight: 400;
+}
+.topbar-focus .clock-tag { font-family: var(--focus-font); }
+.topbar-focus .clock-primary { color: var(--focus-text); font-size: 15px; }
+.topbar-focus .clock-sep { color: var(--focus-text-3); }
+.topbar-focus .clock-sec { color: var(--focus-text-3); font-size: 11px; }
+.topbar-focus .focus-total-tag,
+.topbar-focus .auto-pill,
+.topbar-focus .running-pill {
+  height: 28px; padding: 0 12px; border-radius: 999px;
+  background: #22252A; border: 1px solid #2C3036;
+  color: var(--focus-text-2); font-family: var(--focus-font);
+  font-size: 12px; font-weight: 400; letter-spacing: 0;
+  box-shadow: none; text-transform: none;
+}
+.topbar-focus .focus-total-tag { align-items: center; gap: 6px; }
+.topbar-focus .ftt-label { font-size: 12px; letter-spacing: 0; color: var(--focus-text-2); }
+.topbar-focus .ftt-value { font-size: 12px; color: var(--focus-text); }
+.topbar-focus .running-pill {
+  color: var(--focus-accent); background: var(--focus-accent-soft);
+  border-color: rgba(139, 138, 240, .35);
+}
+.topbar-focus .auto-pill:hover { color: var(--focus-text); border-color: #3A3E45; }
+.topbar-focus .pulse,
+.topbar-focus .auto-dot,
+.topbar-focus .auto-dot.live { animation: none; box-shadow: none; }
+.topbar-focus .pulse { background: var(--focus-accent); }
+.topbar-focus .auto-dot.live { background: var(--focus-green); }
+.topbar-focus button:focus-visible { outline: 2px solid var(--focus-accent); outline-offset: 2px; }
+
+/* 局部 token + 别名映射：GroupedSelect / SoundscapeCard 自动跟随新配色 */
+.focus-page {
+  --focus-bg: #15171A;
+  --focus-surface: #1A1C20;
+  --focus-surface-2: #1E2126;
+  --focus-chrome: #1A1C20;
+  --focus-inset: #191B1F;
+  --focus-tile: #23262B;
+  --focus-chip: #262A31;
+  --focus-border: #2A2D33;
+  --focus-border-card: #2A2E34;
+  --focus-line: #26292E;
+  --focus-track: #30343A;
+  --focus-text: #EDEEF0;
+  --focus-text-2: #A6ABB3;
+  --focus-text-3: #747A83;
+  --focus-text-strong: #F2F3F5;
+  --focus-accent: #8B8AF0;
+  --focus-accent-soft: rgba(139, 138, 240, .14);
+  --focus-accent-line: rgba(139, 138, 240, .55);
+  --focus-green: #6FB98F;
+  --focus-amber: #D6A15C;
+  --focus-amber-soft: rgba(214, 161, 92, .08);
+  --focus-amber-line: rgba(214, 161, 92, .22);
+  --focus-r-card: 16px;
+  --focus-r-ctl: 10px;
+  --focus-r-pill: 999px;
+  --focus-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+
+  --accent: var(--focus-accent);
+  --accent-dim: var(--focus-accent);
+  --accent-deep: var(--focus-accent);
+  --accent-strong: var(--focus-accent);
+  --accent-soft: var(--focus-accent-soft);
+  --accent-line: var(--focus-accent-line);
+  --accent-glow: transparent;
+  --accent-halo: transparent;
+  --accent-wash: var(--focus-accent-soft);
+  --cyan: var(--focus-accent);
+  --cyan-bright: var(--focus-accent);
+  --font-sans: var(--focus-font);
+  --font-mono: var(--focus-font);
+
+  width: 100%; min-width: 0; margin: 0 auto;
+  font-family: var(--focus-font); color: var(--focus-text);
+}
+
+/* ---- 旧装饰中和（页头刻度 / 卡片 bracket / 光晕 / 圆环） ---- */
+.focus-page .card,
+.focus-page .focus-hero {
+  background: var(--focus-surface-2);
+  border: 1px solid var(--focus-border-card);
+  border-radius: var(--focus-r-card);
+  box-shadow: none;
+}
+.focus-page .card:not(.stat-card)::after { content: none; display: none; }
+.focus-page .focus-hero::before,
+.focus-mode .focus-page .focus-hero::before { content: none; display: none; background: none; }
+.focus-page .ring { display: none; }
+.focus-page .page-head {
+  margin-bottom: 20px; padding-bottom: 18px;
+  border-bottom-color: var(--focus-line);
+}
+.focus-page .page-head::after { content: none; display: none; }
+.focus-page .page-title {
+  font-size: 26px; font-weight: 600; letter-spacing: -.4px;
+  color: var(--focus-text-strong); font-family: var(--focus-font);
+}
+.focus-page .page-desc {
+  font-size: 13px; color: var(--focus-text-3); margin-top: 6px;
+  font-family: var(--focus-font); letter-spacing: 0;
+}
+
+/* ---- 两列等高：内容驱动，不写死整列高度 ---- */
+.focus-page .focus-wrap {
+  display: grid; grid-template-columns: 560fr 528fr;
+  gap: 24px; align-items: stretch;
+}
+.focus-page .focus-hero {
+  display: flex; flex-direction: column; align-items: stretch;
+  justify-content: flex-start; padding: 28px 28px 18px;
+  overflow: visible; min-width: 0;
+}
+
+/* ---- 状态行 ---- */
+.focus-page .status-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.focus-page .status-chip {
+  height: 26px; padding: 0 14px; border-radius: var(--focus-r-pill);
+  background: var(--focus-chip); color: var(--focus-text-2);
+  display: inline-flex; align-items: center; font-size: 12px; line-height: 1;
+  font-family: var(--focus-font); text-transform: none; letter-spacing: 0;
+}
+.focus-page .timer-estimate {
+  font-size: 11px; color: var(--focus-text-3);
+  font-family: var(--focus-font); white-space: nowrap;
+}
+
+/* ---- 计时块：大数字 + 线性进度 ---- */
+.focus-page .timer-block { margin-top: 18px; }
+.focus-page .timer-label {
+  font-size: 11px; color: var(--focus-text-3); margin-bottom: 12px;
+  font-family: var(--focus-font);
+}
+.focus-page .timer-value {
+  font-size: 88px; font-weight: 500; line-height: 1; letter-spacing: -3px;
+  font-variant-numeric: tabular-nums; color: var(--focus-text-strong);
+  font-family: var(--focus-font); text-shadow: none;
+}
+.focus-page .timer-track {
+  position: relative; width: 100%; height: 4px; margin-top: 18px;
+  border-radius: 2px; background: var(--focus-track);
+}
+.focus-page .timer-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px;
+  background: var(--focus-accent); box-shadow: none;
+  transition: width .2s linear;
+}
+.focus-page .timer-marker {
+  position: absolute; top: 50%; width: 6px; height: 6px; margin-left: -3px;
+  transform: translateY(-50%); border-radius: 50%;
+  background: var(--focus-accent); box-shadow: none;
+}
+.focus-page .timer-pct {
+  margin-top: 8px; text-align: right; font-size: 11px;
+  color: var(--focus-text-3); font-variant-numeric: tabular-nums;
+  font-family: var(--focus-font);
+}
+
+/* ---- 当前任务 ---- */
+.focus-page .focus-current {
+  margin-top: 20px; min-height: 56px; padding: 8px 20px;
+  border-radius: var(--focus-r-ctl); background: var(--focus-inset);
+  border: 1px solid var(--focus-line);
+  display: flex; align-items: center; gap: 14px; min-width: 0;
+}
+.focus-page .current-target {
+  position: relative; flex: 0 0 16px; width: 16px; height: 16px;
+  border: 1.5px solid var(--focus-accent); border-radius: 50%;
+}
+.focus-page .current-target::after {
+  content: ''; position: absolute; inset: 5px;
+  border-radius: 50%; background: var(--focus-accent);
+}
+.focus-page .current-text {
+  display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0;
+}
+.focus-page .current-label {
+  font-size: 11px; color: var(--focus-text-3);
+  font-family: var(--focus-font); text-transform: none; letter-spacing: 0;
+}
+.focus-page .current-title {
+  font-size: 13px; font-weight: 500; color: var(--focus-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.focus-page .current-project {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--focus-text-3);
+}
+.focus-page .current-pause {
+  flex-shrink: 0; font-size: 11px; color: var(--focus-text-3);
+  font-family: var(--focus-font); white-space: nowrap;
+}
+
+/* ---- 今日目标 ---- */
+.focus-page .focus-goal { margin-top: 22px; }
+.focus-page .goal-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-size: 13px; color: var(--focus-text-2); font-family: var(--focus-font);
+}
+.focus-page .goal-label {
+  font-size: 13px; color: var(--focus-text-2);
+  font-family: var(--focus-font); text-transform: none; letter-spacing: 0;
+}
+.focus-page .goal-pct {
+  font-size: 13px; font-weight: 500; color: var(--focus-accent);
+  font-variant-numeric: tabular-nums; font-family: var(--focus-font);
+  text-shadow: none;
+}
+.focus-page .goal-track {
+  position: relative; height: 6px; margin: 12px 0 10px;
+  border: none; border-radius: 3px; background: var(--focus-track); overflow: hidden;
+}
+.focus-page .goal-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px;
+  background: var(--focus-accent); box-shadow: none;
+  transition: width .2s linear;
+}
+.focus-page .goal-tip { display: none; }
+.focus-page .goal-read {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-size: 13px; color: var(--focus-text-2);
+  font-variant-numeric: tabular-nums; font-family: var(--focus-font);
+}
+.focus-page .goal-now b { color: var(--focus-accent); font-weight: 600; }
+.focus-page .goal-state { font-size: 12px; color: var(--focus-text-3); }
+.focus-page .goal-state.reached { color: var(--focus-green); }
+.focus-page .focus-divider {
+  height: 1px; margin: 16px 0 14px; background: var(--focus-border-card);
+}
+
+/* ---- 今日概览（全页唯一，左卡内） ---- */
+.focus-page .focus-overview {
+  width: 100%; margin: 0; padding: 0;
+  border: none; border-radius: 0; background: transparent;
+}
+.focus-page .overview-title {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--focus-text-2);
+  font-family: var(--focus-font); text-transform: none; letter-spacing: 0;
+}
+.focus-page .overview-title svg { color: var(--focus-text-3); }
+.focus-page .overview-stats {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0; margin-top: 20px;
+}
+.focus-page .overview-stat {
+  min-width: 0; padding-left: 14px; border-left: 1px solid var(--focus-line);
+}
+.focus-page .overview-stat:first-child { padding-left: 0; border-left: none; }
+.focus-page .overview-stat span {
+  display: block; font-size: 11px; color: var(--focus-text-3);
+  font-family: var(--focus-font); white-space: nowrap;
+}
+.focus-page .overview-stat strong {
+  display: block; margin-top: 10px; font-size: 16px; font-weight: 500;
+  color: var(--focus-text); font-variant-numeric: tabular-nums;
+  font-family: var(--focus-font);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.focus-page .overview-stat strong.accent { color: var(--focus-accent); }
+
+/* ---- 守护提示 ---- */
+.focus-page .guard-alert,
+.focus-page .focus-guard-alert {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 36px; margin-top: 20px; padding: 0 16px;
+  border-radius: 8px; color: var(--focus-amber); font-size: 12px;
+  background: var(--focus-amber-soft); border: 1px solid var(--focus-amber-line);
+  font-family: var(--focus-font);
+}
+.focus-page .guard-alert svg,
+.focus-page .focus-guard-alert svg { flex-shrink: 0; }
+.focus-page .guard-alert span,
+.focus-page .focus-guard-alert span { color: var(--focus-text-3); }
+
+/* ---- 控制区：唯一实心主按钮 / ghost 暂停 / 低饱和 danger 结束 ---- */
+.focus-page .focus-controls { display: flex; gap: 12px; margin-top: 20px; }
+.focus-page .btn {
+  height: 44px; padding: 0 20px; border-radius: var(--focus-r-ctl);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 14px; font-weight: 500; font-family: var(--focus-font);
+  transition: background .18s ease-out, border-color .18s ease-out, color .18s ease-out;
+}
+.focus-page button:focus-visible {
+  outline: 2px solid var(--focus-accent-line); outline-offset: 2px;
+}
+.focus-page .btn.btn-primary {
+  flex: 1; background: var(--focus-accent); border: 1px solid var(--focus-accent);
+  color: var(--focus-bg); box-shadow: none;
+}
+.focus-page .btn.btn-primary:hover { background: #9A99F4; border-color: #9A99F4; color: var(--focus-bg); }
+.focus-page .btn.btn-ghost {
+  flex: 1; background: transparent; border: 1px solid var(--focus-border);
+  color: var(--focus-text-2); box-shadow: none;
+}
+.focus-page .btn.btn-ghost:hover {
+  color: var(--focus-text); background: var(--focus-accent-soft);
+  border-color: var(--focus-accent-line);
+}
+.focus-page .btn.btn-danger {
+  background: transparent; border: 1px solid var(--focus-border);
+  color: var(--red); box-shadow: none;
+}
+.focus-page .btn.btn-danger:hover {
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+}
+.focus-page .focus-ambient-note {
+  margin-top: auto; padding-top: 18px; text-align: center;
+  font-size: 11px; color: var(--focus-text-3);
+  font-family: var(--focus-font); letter-spacing: 0; text-shadow: none;
+}
+.focus-page .focus-done-hint {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  margin-top: 18px; font-size: 13px; color: var(--focus-green);
+  font-family: var(--focus-font);
+}
+
+/* ---- 右栏：时长设置 / 关联任务 ---- */
+.focus-page .focus-side {
+  display: flex; flex-direction: column; justify-content: space-between;
+  gap: 16px; min-width: 0;
+}
+.focus-page .settings-card { padding: 28px; }
+.focus-page .card-title {
+  font-size: 16px; font-weight: 600; color: var(--focus-text);
+  font-family: var(--focus-font); letter-spacing: 0;
+}
+.focus-page .card-sub {
+  margin-top: 6px; font-size: 12px; color: var(--focus-text-3);
+  font-family: var(--focus-font);
+}
+.focus-page .setting-section {
+  margin-top: 20px; padding-bottom: 0; margin-bottom: 0; border-bottom: none;
+}
+.focus-page .setting-section + .setting-section { margin-top: 22px; }
+.focus-page .section-label {
+  margin-bottom: 12px; font-size: 11px; color: var(--focus-text-3);
+  font-family: var(--focus-font); text-transform: none; letter-spacing: 0;
+}
+.focus-page .preset-list {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+}
+.focus-page .preset {
+  height: 52px; padding: 0; border-radius: var(--focus-r-ctl);
+  background: var(--focus-tile); border: 1px solid var(--focus-border);
+  color: var(--focus-text); display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums;
+  font-family: var(--focus-font); box-shadow: none;
+}
+.focus-page .preset small {
+  margin-top: 4px; font-size: 10px; font-weight: 400;
+  color: var(--focus-text-3); font-family: var(--focus-font);
+}
+.focus-page .preset.active {
+  background: var(--focus-accent-soft); border-color: var(--focus-accent);
+  color: var(--focus-accent); box-shadow: none;
+}
+.focus-page .preset:disabled { opacity: .55; cursor: not-allowed; }
+.focus-page .setting-hint {
+  margin-top: 12px; font-size: 11px; line-height: 1.5;
+  color: var(--focus-text-3); font-family: var(--focus-font);
+}
+.focus-page .setting-hint + .setting-hint { margin-top: 4px; }
+.focus-page .gselect-trigger {
+  min-height: 44px; height: 44px; padding: 0 16px;
+  border-radius: var(--focus-r-ctl); background: var(--focus-inset);
+  border: 1px solid var(--focus-border); color: var(--focus-text);
+  font-family: var(--focus-font); font-size: 14px; box-shadow: none;
+}
+.focus-page .gselect-trigger:hover:not(:disabled) { border-color: var(--focus-accent-line); }
+.focus-page .gselect-trigger:focus-visible,
+.focus-page .gselect-trigger.open {
+  outline: none; border-color: var(--focus-accent);
+  box-shadow: 0 0 0 2px var(--focus-accent-soft);
+}
+.focus-page .gselect-panel {
+  background: var(--focus-surface-2); border-color: var(--focus-border);
+  border-radius: var(--focus-r-ctl); box-shadow: none;
+}
+.focus-page .gselect-group-title,
+.focus-page .gselect-option,
+.focus-page .gselect-chip { font-family: var(--focus-font); letter-spacing: 0; }
+
+/* ---- 右栏：环境音（展示层静态化，引擎与设置 key 不变） ---- */
+.focus-page .soundscape-card { padding: 18px 24px 10px; }
+.focus-page .soundscape-head {
+  display: flex; align-items: center; justify-content: space-between;
+}
+.focus-page .soundscape-head .card-title {
+  display: flex; align-items: center; gap: 7px; margin-bottom: 0;
+}
+.focus-page .soundscape-state {
+  height: 24px; padding: 0 10px; border-radius: var(--focus-r-pill);
+  background: var(--focus-tile); border: 1px solid var(--focus-border);
+  color: var(--focus-text-2); font-size: 11px; gap: 8px;
+  font-family: var(--focus-font); letter-spacing: 0; text-transform: none;
+}
+.focus-page .soundscape-state.on {
+  color: var(--focus-accent); border-color: var(--focus-accent-line);
+}
+.focus-page .soundscape-led,
+.focus-page .soundscape-state.on .soundscape-led {
+  width: 6px; height: 6px; background: var(--focus-text-3);
+  animation: none; box-shadow: none;
+}
+.focus-page .soundscape-state.on .soundscape-led { background: var(--focus-accent); }
+.focus-page .scene-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px; margin-top: 10px;
+}
+.focus-page .scene-btn {
+  height: 52px; padding: 0 4px; border-radius: var(--focus-r-ctl);
+  background: var(--focus-tile); border: 1px solid var(--focus-border);
+  color: var(--focus-text-2); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 6px;
+  font-size: 12px; font-family: var(--focus-font); box-shadow: none;
+}
+.focus-page .scene-btn.active {
+  background: var(--focus-accent-soft); border-color: var(--focus-accent);
+  color: var(--focus-accent); box-shadow: none;
+}
+.focus-page .soundscape-controls {
+  display: flex; align-items: center; gap: 14px; margin-top: 16px;
+}
+.focus-page .sound-play {
+  width: 34px; height: 34px; padding: 0; flex-shrink: 0;
+  border-radius: 50%; background: var(--focus-accent);
+  border: 1px solid var(--focus-accent); color: var(--focus-bg);
+  box-shadow: none;
+}
+.focus-page .sound-play.playing {
+  background: var(--focus-accent); color: var(--focus-bg); box-shadow: none;
+}
+.focus-page .sound-wave {
+  display: flex; align-items: center; gap: 3px; height: 20px; flex: 0 0 auto;
+}
+.focus-page .sound-wave i,
+.focus-page .sound-wave.on i {
+  width: 2px; border-radius: 1px; background: #4A4F57;
+  animation: none; box-shadow: none; opacity: 1;
+}
+.focus-page .sound-wave i:nth-child(1) { height: 6px; }
+.focus-page .sound-wave i:nth-child(2) { height: 12px; }
+.focus-page .sound-wave i:nth-child(3) { height: 18px; }
+.focus-page .sound-wave i:nth-child(4) { height: 10px; }
+.focus-page .sound-wave i:nth-child(5) { height: 4px; }
+.focus-page .sound-volume {
+  display: flex; align-items: center; gap: 8px;
+  flex: 1; min-width: 0; color: var(--focus-text-3);
+}
+.focus-page .sound-volume input[type='range'] {
+  flex: 1; min-width: 48px; height: 3px; accent-color: var(--focus-accent);
+}
+.focus-page .sound-volume-pct {
+  flex-shrink: 0; font-size: 11px; color: var(--focus-text-3);
+  font-variant-numeric: tabular-nums; font-family: var(--focus-font);
+}
+.focus-page .soundscape-now {
+  margin-top: 8px; font-size: 10px; color: var(--focus-text-3);
+  font-family: var(--focus-font); letter-spacing: 0;
+}
+
+/* ---- 右栏：日程入口贴底，与左卡底边齐平 ---- */
+.focus-page .focus-schedule-btn {
+  width: 100%; min-height: 48px; margin-top: auto;
+  border-radius: var(--focus-r-ctl); border: 1px solid var(--focus-border);
+  background: transparent; color: var(--focus-text-2);
+  font-size: 14px; gap: 10px; box-shadow: none;
+}
+.focus-page .focus-schedule-btn:hover {
+  color: var(--focus-text); background: var(--focus-accent-soft);
+  border-color: var(--focus-accent-line);
+}
+.focus-page .schedule-arrow { color: var(--focus-text-3); }
+
+/* ---- 响应式：覆盖层自带断点，位于旧媒体查询之后 ---- */
+@media (max-width: 1024px) {
+  .content.content-focus { padding: 28px 28px 48px; }
+  .focus-page .focus-wrap { grid-template-columns: minmax(0, 1fr); }
+  .focus-page .focus-side { justify-content: flex-start; }
+  .focus-page .focus-ambient-note { margin-top: 18px; }
+}
+@media (max-width: 640px) {
+  .content.content-focus { padding: 22px 16px 32px; }
+  .focus-page .page-title { font-size: 22px; }
+  .focus-page .focus-hero,
+  .focus-page .settings-card { padding: 20px 16px; }
+  .focus-page .timer-value { font-size: 56px; letter-spacing: -2px; }
+  .focus-page .overview-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px;
+  }
+  .focus-page .overview-stat:nth-child(3) { padding-left: 0; border-left: none; }
+  .focus-page .overview-stat span { white-space: normal; }
+  .focus-page .focus-current { flex-wrap: wrap; gap: 10px; }
+  .focus-page .preset-list,
+  .focus-page .scene-grid { gap: 6px; }
+  .focus-page .focus-controls .btn { padding: 0 12px; }
+  .focus-page .sound-volume input[type='range'] { min-width: 36px; }
+}

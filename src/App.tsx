@@ -30,7 +30,7 @@ function FocusTotalTag({ entries, todayStart }: { entries: { startAt: number; en
   const label = m >= 60 ? `${Math.floor(m / 60)}h${m % 60}m` : `${m}m`
   return (
     <div className="focus-total-tag" title="今日累计专注">
-      <span className="ftt-label">FOCUS</span><span className="ftt-value">{label}</span>
+      <span className="ftt-label">今日专注</span><span className="ftt-value">{label}</span>
     </div>
   )
 }
@@ -249,7 +249,7 @@ export default function App() {
         </aside>
 
         <div className="main">
-          <header className="topbar">
+          <header className={`topbar${tab === 'focus' ? ' topbar-focus' : ''}`}>
             <div className="today-label">
               {format(todayStart, 'yyyy年M月d日 EEEE', { locale: zhCN })}
               <span>把时间花在重要的事上</span>
@@ -257,7 +257,6 @@ export default function App() {
             <div className="topbar-right">
               <ClockTag />
               <FocusTotalTag entries={entries} todayStart={todayStart} />
-              <div className="sys-tag"><span className="led" />SYS · ONLINE</div>
               {autoEnabled && !focus && (
                 <button className="auto-pill" onClick={() => setTab('settings')} title="自动追踪进行中，点击设置查看">
                   <span className={`auto-dot ${autoCurrent ? 'live' : ''}`} />
@@ -272,7 +271,7 @@ export default function App() {
             </div>
           </header>
 
-          <div className="content">
+          <div className={`content${tab === 'focus' ? ' content-focus' : ''}`}>
             {tab === 'focus' && <FocusPage onToast={setToast} onGoSchedule={() => setTab('schedule')} />}
             {tab === 'schedule' && <SchedulePage onToast={setToast} />}
             {tab === 'todo' && <TodoPage onToast={setToast} />}
