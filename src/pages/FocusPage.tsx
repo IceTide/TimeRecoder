@@ -183,6 +183,29 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
             </div>
           </div>
 
+          {/* 今日概览从右栏搬至左卡，横向紧凑排布：两列高度接近，左卡下方不再留白 */}
+          <div className="focus-overview" aria-label="今日概览">
+            <div className="focus-overview-title"><Timer size={14} aria-hidden="true" />今日概览</div>
+            <div className="focus-overview-stats">
+              <div className="focus-overview-stat">
+                <span>专注时长</span>
+                <strong style={{ color: 'var(--accent)' }}>{fmtDuration(todayFocusSec)}</strong>
+              </div>
+              <div className="focus-overview-stat">
+                <span>完成专注</span>
+                <strong>{todaySessions} 次</strong>
+              </div>
+              <div className="focus-overview-stat">
+                <span>待办剩余</span>
+                <strong>{tasks.filter((t) => t.status !== 'done').length} 项</strong>
+              </div>
+              <div className="focus-overview-stat">
+                <span>日期</span>
+                <strong>{fmtDate(Date.now(), 'M月d日')}</strong>
+              </div>
+            </div>
+          </div>
+
           {guard.distractionCount > 0 && (
             <div className="focus-guard-alert">
               <ShieldAlert size={14} />
@@ -244,16 +267,6 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
           </div>
 
           <SoundscapeCard onToast={onToast} />
-
-          <div className="card card-pad">
-            <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <Timer size={15} style={{ color: 'var(--accent)' }} /> 今日概览
-            </div>
-            <div className="stat-mini"><span>专注时长</span><span style={{ color: 'var(--accent)' }}>{fmtDuration(todayFocusSec)}</span></div>
-            <div className="stat-mini"><span>完成专注</span><span>{todaySessions} 次</span></div>
-            <div className="stat-mini"><span>待办剩余</span><span>{tasks.filter((t) => t.status !== 'done').length} 项</span></div>
-            <div className="stat-mini"><span>日期</span><span style={{ fontSize: 12 }}>{fmtDate(Date.now(), 'M月d日')}</span></div>
-          </div>
 
           <button className="ghost btn focus-schedule-btn" onClick={onGoSchedule}>
             <Coffee size={15} /> 看看今天的日程安排

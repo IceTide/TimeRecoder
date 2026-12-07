@@ -400,7 +400,7 @@ select option { background: var(--surface-2); color: var(--text); }
     var(--accent-wash), transparent 72%);
   pointer-events: none;
 }
-.ring { position: relative; width: 260px; height: 260px; max-width: 100%; aspect-ratio: 1; flex-shrink: 0; }
+.ring { position: relative; width: min(300px, 100%); aspect-ratio: 1; flex-shrink: 0; }
 .ring svg { width: 100%; height: auto; transform: rotate(-90deg); }
 .ring-center {
   position: absolute; inset: 0; display: flex; flex-direction: column;
@@ -412,7 +412,7 @@ select option { background: var(--surface-2); color: var(--text); }
   text-shadow: 0 0 12px var(--accent-halo);
 }
 .ring-status { font-size: 10px; color: var(--accent-dim); margin-top: 8px; letter-spacing: 1.6px; text-transform: uppercase; font-family: var(--font-mono); }
-/* hero 内固定信息：当前任务 → 今日进度 → 守护提示 → 控制 → 氛围 */
+/* hero 内固定信息：当前任务 → 今日进度 → 今日概览 → 守护提示 → 控制 → 氛围 */
 .focus-current-task {
   margin-top: 14px; max-width: 100%; display: flex; align-items: center; justify-content: center;
   flex-wrap: wrap; gap: 8px; text-align: center; font-size: var(--fs-sm); color: var(--text-sub);
@@ -428,6 +428,25 @@ select option { background: var(--surface-2); color: var(--text); }
 .focus-current-project { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); color: var(--text-faint); }
 .focus-current-pause { font-size: var(--fs-xs); color: var(--text-mute); font-family: var(--font-mono); }
 .focus-goal { width: min(100%, 420px); margin: 14px 0 0; }
+/* 今日概览横向紧凑排布：内容搬到左卡后两列高度接近，不再有左卡下方空白 */
+.focus-overview {
+  width: min(100%, 520px); margin: 14px 0 0; padding: 12px 16px;
+  border: 1px solid var(--border-faint); border-radius: 12px;
+  background: var(--bg-deep);
+}
+.focus-overview-title {
+  display: flex; align-items: center; gap: 7px; margin-bottom: 10px;
+  font-size: 10px; letter-spacing: .8px; color: var(--text-faint);
+  font-family: var(--font-mono); text-transform: uppercase;
+}
+.focus-overview-title svg { color: var(--accent); flex-shrink: 0; }
+.focus-overview-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.focus-overview-stat { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.focus-overview-stat span { font-size: 10px; color: var(--text-faint); white-space: nowrap; }
+.focus-overview-stat strong {
+  font-size: 13px; font-weight: 500; font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .focus-controls { display: flex; gap: 12px; margin-top: 20px; }
 .btn-lg { padding: 12px 30px; font-size: var(--fs-base); border-radius: 10px; letter-spacing: .2px; }
 .preset-list { display: flex; gap: 8px; }
@@ -1235,4 +1254,8 @@ select option { background: var(--surface-2); color: var(--text); }
 @media (max-width: 1024px) {
   .focus-wrap { grid-template-columns: 1fr; }
   .focus-side { gap: 16px; }
+}
+
+@media (max-width: 640px) {
+  .focus-overview-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 10px; }
 }
