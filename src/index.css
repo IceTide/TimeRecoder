@@ -245,7 +245,7 @@ select option { background: var(--surface-2); color: var(--text); }
 .auto-dot { width: 6px; height: 6px; border-radius: var(--radius-pill); flex-shrink: 0; background: var(--text-mute); }
 .auto-dot.live { background: var(--green); animation: led-breathe 3.4s ease-in-out infinite; }
 
-/* 内容区：极淡、稀疏的 HUD 细网格；短页不拉伸、大屏自动居中 */
+/* 内容区：极淡、稀疏的 HUD 细网格；短页不拉伸，内容撑满可用宽度 */
 .content {
   flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
   padding: 34px 38px 56px;
@@ -254,7 +254,8 @@ select option { background: var(--surface-2); color: var(--text); }
     linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
   background-size: 36px 36px;
 }
-.page { width: 100%; max-width: 1120px; margin: auto; }
+/* 不设固定宽度上限：宽屏下内容区不应出现左右空列，留白由 .content 内边距提供 */
+.page { width: 100%; min-width: 0; margin: auto; }
 .page-head {
   display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 30px;
   padding-bottom: 18px; border-bottom: 1px solid var(--border-faint); position: relative;
@@ -389,7 +390,7 @@ select option { background: var(--surface-2); color: var(--text); }
 /* ---------- 专注页 ---------- */
 .focus-wrap { display: grid; grid-template-columns: 1.05fr .95fr; gap: 24px; align-items: start; }
 .focus-hero {
-  min-height: 440px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
   position: relative; overflow: hidden; padding: 28px 24px 24px;
 }
 .focus-hero::before {
@@ -1233,6 +1234,5 @@ select option { background: var(--surface-2); color: var(--text); }
 
 @media (max-width: 1024px) {
   .focus-wrap { grid-template-columns: 1fr; }
-  .focus-hero { min-height: 0; }
   .focus-side { gap: 16px; }
 }
