@@ -2,6 +2,8 @@
 
 # TimeRecoder
 
+[![CI](https://github.com/IceTide/TimeRecoder/actions/workflows/ci.yml/badge.svg)](https://github.com/IceTide/TimeRecoder/actions/workflows/ci.yml)
+
 **本地优先的桌面时间管理应用 —— 把时间、任务、日程、专注串成一条线**
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE)

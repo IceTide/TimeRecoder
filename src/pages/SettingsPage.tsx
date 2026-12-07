@@ -393,7 +393,7 @@ export default function SettingsPage({ onToast }: Props) {
           <div><strong>TimeRecoder</strong> v{version || '0.1.0'}</div>
           <div>技术栈：Electron + React + TypeScript + Dexie + Recharts</div>
           <div>功能：专注模式、日程安排、待办任务、时间统计、自动活动追踪、本地智能归类、数据备份</div>
-          <div style={{ color: 'var(--text-faint)', marginTop: 8 }}>后续规划：系统托盘与全局快捷键、跨设备同步</div>
+          <div style={{ color: 'var(--text-faint)', marginTop: 8 }}>后续规划：跨设备同步（暂未开放）</div>
         </div>
       </div>
     </div>
