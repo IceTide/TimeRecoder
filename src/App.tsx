@@ -214,8 +214,12 @@ export default function App() {
           <div className="side-section">
             <div className="side-title">项目</div>
             {projects.map((p) => (
-              <div className="project-item" key={p.id} title={p.name} tabIndex={0}>
+              <div className="project-item" key={p.id} title={p.name} tabIndex={0}
+                aria-label={`项目：${p.name}`}>
                 <span className="dot" style={{ background: p.color }} />
+                <span className="project-initial" style={{ background: p.color }} aria-hidden="true">
+                  {p.name.slice(0, 1)}
+                </span>
                 <span className="project-name project-label">{p.name}</span>
                 <button className="project-action" title="编辑项目" aria-label={`编辑项目 ${p.name}`}
                   onClick={() => setEditingProject({ ...p })}><Pencil size={12} /></button>
@@ -349,7 +353,7 @@ export default function App() {
         </Modal>
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className={`toast${tab === 'focus' ? ' toast-focus' : ''}`}>{toast}</div>}
     </div>
   )
 }

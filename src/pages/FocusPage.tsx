@@ -62,6 +62,11 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
       : focus.segmentStartAt === null
         ? '已暂停'
         : '专注进行中'
+  // 展示层兜底：pauseCount 在 resume 时才 +1，暂停当下不应显示「0 次」
+  const showPauseCount = !!focus && (focus.pauseCount > 0 || focus.segmentStartAt === null)
+  const pauseCountShown = focus
+    ? (focus.segmentStartAt === null ? Math.max(1, focus.pauseCount) : focus.pauseCount)
+    : 0
 
   // 专注守护：命中屏蔽名单时提醒 + 记数（非侵入，不拦截应用）
   const guard = useFocusGuard((keyword) => {
@@ -149,7 +154,7 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
                 </span>
               )}
             </div>
-            {focus && <span className="current-pause">· 已暂停 {focus.pauseCount} 次</span>}
+            {showPauseCount && <span className="current-pause">· 已暂停 {pauseCountShown} 次</span>}
           </div>
 
           {/* 今日专注目标：全页唯一的进度展示，纯色填充、无 tip 光点 */}
