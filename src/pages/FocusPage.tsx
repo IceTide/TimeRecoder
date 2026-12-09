@@ -84,6 +84,11 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
     onToast(sec && sec >= 60 ? `已结束，记录 ${fmtDuration(sec)}` : '已结束本次专注')
   }
 
+  const handleComplete = async () => {
+    const sec = await finishFocus('completed')
+    onToast(sec && sec >= 60 ? `已完成，记录 ${fmtDuration(sec)}` : '已记录本次专注')
+  }
+
   /** 触发器摘要：自由专注、普通任务、已完成任务回显三种情况都不留空白 */
   const formatSelectedValue = (option?: SelectOption): ReactNode => {
     if (taskId !== undefined && option === undefined && selectedTask) {
@@ -136,6 +141,13 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
             </div>
             <div className="timer-pct">{Math.round(progress * 100)}%</div>
           </div>
+
+          {reachedGoal && (
+            <div className="focus-done-hint">
+              <CheckCircle2 size={16} aria-hidden="true" />
+              目标时长已到，可以收尾了
+            </div>
+          )}
 
           {/* 当前任务固定展示：未开始时明确显示「自由专注 · 未关联任务」 */}
           <div className="focus-current">
@@ -199,7 +211,7 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
             </div>
           </div>
 
-          {guard.distractionCount > 0 && (
+          {focus && guard.distractionCount > 0 && (
             <div className="guard-alert">
               <ShieldAlert size={14} aria-hidden="true" />
               本次专注已检测到 {guard.distractionCount} 次干扰
@@ -211,6 +223,10 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
             {!focus ? (
               <button className="btn btn-primary" onClick={handleStart}>
                 <Play size={17} fill="currentColor" aria-hidden="true" />开始专注
+              </button>
+            ) : reachedGoal ? (
+              <button className="btn btn-primary" onClick={handleComplete}>
+                <CheckCircle2 size={17} aria-hidden="true" />完成并记录
               </button>
             ) : (
               <>
@@ -228,9 +244,11 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
             )}
           </div>
 
-          <div className="focus-ambient-note">
-            {focus ? '保持节奏，你正在变得更好' : '一次只做一件事 · 把时间交给重要的事'}
-          </div>
+          {!reachedGoal && (
+            <div className="focus-ambient-note">
+              {focus ? '保持节奏，你正在变得更好' : '一次只做一件事 · 把时间交给重要的事'}
+            </div>
+          )}
         </div>
 
         <div className="focus-side">
@@ -275,12 +293,6 @@ export default function FocusPage({ onToast, onGoSchedule }: Props) {
         </div>
       </div>
 
-      {focus && focus.elapsedSec >= focus.plannedMin * 60 && (
-        <div className="focus-done-hint">
-          <CheckCircle2 size={16} aria-hidden="true" />
-          目标时长已到，可以收尾了
-        </div>
-      )}
     </div>
   )
 }

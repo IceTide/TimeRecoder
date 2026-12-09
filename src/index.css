@@ -248,6 +248,7 @@ select option { background: var(--surface-2); color: var(--text); }
 /* 内容区：极淡、稀疏的 HUD 细网格；短页不拉伸，内容撑满可用宽度 */
 .content {
   flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
+  justify-content: flex-start;
   padding: 34px 38px 56px;
   background-image:
     linear-gradient(to right, var(--grid) 1px, transparent 1px),
@@ -255,7 +256,9 @@ select option { background: var(--surface-2); color: var(--text); }
   background-size: 36px 36px;
 }
 /* 不设固定宽度上限：宽屏下内容区不应出现左右空列，留白由 .content 内边距提供 */
-.page { width: 100%; min-width: 0; margin: auto; }
+.page { width: 100%; min-width: 0; margin: 0 auto; }
+/* 仅专注页保留大屏垂直居中，避免空数据页头跳变 */
+.content.content-focus .page { margin: auto; }
 .page-head {
   display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 30px;
   padding-bottom: 18px; border-bottom: 1px solid var(--border-faint); position: relative;
@@ -714,12 +717,13 @@ select option { background: var(--surface-2); color: var(--text); }
 .modal h3 { font-size: var(--fs-lg); font-weight: 500; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 .toast {
-  position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
+  position: fixed; top: 68px; right: 24px; left: auto; bottom: auto;
+  transform: none;
   background: var(--surface-2); color: var(--text); padding: 11px 20px; border-radius: 10px;
   font-size: var(--fs-sm); z-index: 80; border: 1px solid var(--border-soft);
   border-left: 3px solid var(--accent-dim);
   box-shadow: 0 10px 30px oklch(0% 0 0 / .34), 0 0 14px var(--accent-soft);
-  animation: toast-in .25s cubic-bezier(.16, 1, .3, 1);
+  animation: toast-focus-in .25s cubic-bezier(.16, 1, .3, 1);
 }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
@@ -1606,8 +1610,8 @@ select option { background: var(--surface-2); color: var(--text); }
 }
 .focus-page .focus-done-hint {
   display: flex; align-items: center; justify-content: center; gap: 6px;
-  margin-top: 18px; font-size: 13px; color: var(--focus-green);
-  font-family: var(--focus-font);
+  margin-top: 12px; font-size: 13px; color: var(--focus-green);
+  font-family: var(--focus-font); flex-shrink: 0;
 }
 
 /* ---- 右栏：时长设置 / 关联任务 ---- */
@@ -1664,6 +1668,12 @@ select option { background: var(--surface-2); color: var(--text); }
   font-family: var(--focus-font); font-size: 14px; box-shadow: none;
 }
 .focus-page .gselect-trigger:hover:not(:disabled) { border-color: var(--focus-accent-line); }
+/* 禁用态只弱化边框/背景，保留当前任务名作为重要状态回读 */
+.focus-page .gselect-trigger:disabled {
+  opacity: 1; color: var(--focus-text); background: var(--focus-inset);
+  border-color: var(--focus-border); cursor: not-allowed;
+}
+.focus-page .gselect-trigger:disabled .gselect-chevron { color: var(--focus-text-3); }
 .focus-page .gselect-trigger:focus-visible,
 .focus-page .gselect-trigger.open {
   outline: none; border-color: var(--focus-accent);
@@ -1809,14 +1819,15 @@ select option { background: var(--surface-2); color: var(--text); }
   /* 单列时把主操作提到计时块之后，保证 1000×700 首屏可见 */
   .focus-page .status-row { order: 1; }
   .focus-page .timer-block { order: 2; margin-top: 12px; }
-  .focus-page .focus-controls { order: 3; margin-top: 14px; }
-  .focus-page .focus-current { order: 4; margin-top: 14px; min-height: 48px; }
-  .focus-page .focus-goal { order: 5; margin-top: 14px; }
-  .focus-page .focus-divider { order: 6; margin: 14px 0; }
-  .focus-page .focus-overview { order: 7; }
+  .focus-page .focus-done-hint { order: 3; }
+  .focus-page .focus-controls { order: 4; margin-top: 14px; }
+  .focus-page .focus-current { order: 5; margin-top: 14px; min-height: 48px; }
+  .focus-page .focus-goal { order: 6; margin-top: 14px; }
+  .focus-page .focus-divider { order: 7; margin: 14px 0; }
+  .focus-page .focus-overview { order: 8; }
   .focus-page .guard-alert,
-  .focus-page .focus-guard-alert { order: 8; }
-  .focus-page .focus-ambient-note { order: 9; margin-top: 12px; }
+  .focus-page .focus-guard-alert { order: 9; }
+  .focus-page .focus-ambient-note { order: 10; margin-top: 12px; }
 
   .focus-page .timer-label { margin-bottom: 8px; }
   .focus-page .timer-value { font-size: 64px; letter-spacing: -2px; }
@@ -1848,4 +1859,15 @@ select option { background: var(--surface-2); color: var(--text); }
     color: #0F1114; font-size: 11px; font-weight: 600;
     font-family: var(--font-sans);
   }
+}
+
+@media (max-width: 640px) {
+  .toast { top: 16px; right: 16px; padding: 10px 14px; max-width: calc(100vw - 32px); }
+  .page-head { flex-direction: column; align-items: stretch; gap: 14px; }
+  .page-head > div:first-child { width: 100%; }
+  .export-group {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+  .export-group .btn { justify-content: center; padding-inline: 8px; }
 }

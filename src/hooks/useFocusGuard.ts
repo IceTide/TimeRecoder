@@ -52,6 +52,10 @@ export function useFocusGuard(onHit: (keyword: string) => void) {
     if (focusId !== undefined) {
       setGuard({ distractionCount: 0, lastHit: null })
       lastAlertRef.current = null
+    } else {
+      // 会话结束后清空“本次专注”的守护提示，避免 idle 态残留上一会话状态
+      setGuard({ distractionCount: 0, lastHit: null })
+      lastAlertRef.current = null
     }
   }, [focusId])
 
