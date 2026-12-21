@@ -38,6 +38,7 @@ function computeDialDiameter(): number {
   const h = window.innerHeight
   if (w >= 2100 && h >= 1100) return 368
   if (w >= 1680 && h >= 940) return 332
+  if (w < 1000) return 232
   if (w < 1280 || h < 740) return 256
   return 292
 }

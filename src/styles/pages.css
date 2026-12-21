@@ -1265,26 +1265,100 @@
   .calibre-clock.long { font-size: 40px; }
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1180px), (max-height: 699px) {
   .page-scroll.focus-scroll {
     overflow-y: auto;
+    display: block;
+  }
+  .page-scroll.focus-scroll .page-transition {
+    flex: none;
+    height: auto;
+    min-height: 100%;
+  }
+  .bento-focus-wrap {
+    height: auto;
+    min-height: 0;
+    padding-bottom: 14px;
   }
   .bento-studio-grid {
-    grid-template-columns: minmax(0, 1fr);
+    flex: none;
+    min-height: auto;
     height: auto;
+    grid-template-columns: minmax(0, 1fr);
   }
   .bento-left-col,
   .bento-right-col {
     height: auto;
+    min-height: auto;
+  }
+  .card.bento-hero {
+    flex: none;
+    height: auto;
+    min-height: 300px;
+    padding: 20px 22px;
+    overflow: visible;
+  }
+  .hero-split {
+    flex: none;
+    min-height: auto;
+    gap: 24px;
   }
   .bento-left-bottom {
     flex: none;
     height: auto;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+  .bento-schedule-card,
+  .bento-sound-card {
+    height: auto;
+    min-height: 224px;
+    overflow: visible;
+  }
+  .bento-sound-card .inspector-section.sound-section {
+    height: auto;
+  }
+  .bento-event-list,
+  .bento-log-list {
+    overflow: visible;
+  }
+  .bento-queue-card {
+    flex: none;
+    height: auto;
+    min-height: 180px;
+    max-height: 340px;
   }
   .bento-log-card {
     flex: none;
     height: auto;
+    min-height: 180px;
+    overflow: visible;
+  }
+  .focus-banner.bento-complete-bar {
+    height: auto;
+    min-height: 44px;
+    padding: 8px 12px 8px 16px;
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+}
+
+@media (max-width: 820px) {
+  .hero-split {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 18px;
+  }
+  .hero-cockpit {
+    width: 100%;
+    align-items: center;
+    text-align: center;
+  }
+  .hero-title-group {
+    align-items: center;
+  }
+  .bento-left-bottom {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -3693,7 +3767,10 @@
 /* ===================== RESPONSIVE ===================== */
 @media (max-width: 1080px) {
   .focus-grid { grid-template-columns: minmax(0, 1fr); }
-  .schedule-layout { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 0; }
+  .page-header, .schedule-head, .analytics-top-bar, .todo-toolbar { flex-wrap: wrap; row-gap: 8px; }
+  .schedule-layout,
+  [data-electron-win='1'] .schedule-layout { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 0; }
+  .timeline-card { height: auto; }
   .timeline-scroll { height: 520px; }
   .schedule-side { height: auto; min-height: 0; }
   .kanban-grid { grid-template-columns: minmax(0, 1fr); }
