@@ -38,6 +38,10 @@ button, input, select, textarea {
   color: inherit;
 }
 
+textarea {
+  resize: none;
+}
+
 button {
   cursor: pointer;
   background: transparent;
@@ -71,6 +75,21 @@ select option {
 :focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
+}
+
+.recharts-wrapper,
+.recharts-wrapper:focus,
+.recharts-wrapper:focus-visible,
+.recharts-wrapper *,
+.recharts-wrapper *:focus,
+.recharts-wrapper *:focus-visible,
+.recharts-surface,
+.recharts-surface:focus,
+.recharts-surface:focus-visible,
+.recharts-sector,
+.recharts-sector:focus,
+.recharts-sector:focus-visible {
+  outline: none !important;
 }
 
 .tabular {

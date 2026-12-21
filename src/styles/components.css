@@ -407,11 +407,19 @@ input[type='range']::-webkit-slider-thumb:hover {
 }
 
 .textarea {
+  width: 100%;
   height: auto;
-  min-height: 82px;
+  min-height: 86px;
+  max-height: 220px;
   padding: 9px 11px;
-  resize: vertical;
+  resize: none;
+  overflow-y: auto;
+  field-sizing: content;
   line-height: 1.55;
+}
+
+.textarea.mono {
+  max-height: 300px;
 }
 
 /* ---------- Apple Switch ---------- */
