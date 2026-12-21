@@ -1,27 +1,301 @@
-import { app, BrowserWindow, ipcMain, Notification, shell, Tray, Menu, globalShortcut, nativeImage, dialog } from 'electron'
+import {
+  app, BrowserWindow, ipcMain, Notification, shell, Tray, Menu,
+  globalShortcut, nativeImage, dialog, screen, powerMonitor, type Rectangle,
+} from 'electron'
 import * as path from 'path'
 import * as fs from 'fs/promises'
-import { constants as fsConstants } from 'fs'
-import { execFile } from 'child_process'
-import { promisify } from 'util'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, constants as fsConstants } from 'fs'
 import { makeTrayIconDataURL } from './tray-icon'
+import { WindowMonitor } from './window-monitor'
 
-const execFileAsync = promisify(execFile)
+type FloatingWidgetStyle = 'timer' | 'work-hours' | 'expanded' | 'minimal'
+
+interface FloatingUpcomingEvent {
+  id: number
+  title: string
+  startAt: number
+  minsUntil: number
+  isLive: boolean
+  color: string
+  taskId?: number
+}
+
+interface FloatingStatePayload {
+  active: boolean
+  paused: boolean
+  mode: 'focus' | 'break' | 'idle'
+  label: string
+  timeText: string
+  progress: number
+  theme: 'dark' | 'light'
+  accent: 'indigo' | 'mist' | 'cyan' | 'emerald' | 'amber'
+  defaultMin: number
+  projectName?: string
+  projectColor?: string
+  todayFocusSec: number
+  dailyFocusGoalMin: number
+  todayGoalPct: number
+  todaySessions: number
+  overdueBreak: boolean
+  upcomingEvent?: FloatingUpcomingEvent | null
+  presets: number[]
+  widgetStyle: FloatingWidgetStyle
+  autoHideOnHover: boolean
+  ambientOn: boolean
+  ambientSceneLabel: string
+}
+
+type FloatingCommand =
+  | { type: 'start'; plannedMin?: number; taskId?: number }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'extend'; minutes: number }
+  | { type: 'finish' }
+  | { type: 'skip-break' }
+  | { type: 'show-main' }
+  | { type: 'close-floating' }
+  | { type: 'set-style'; style: FloatingWidgetStyle }
+  | { type: 'set-auto-hide'; enabled: boolean }
+  | { type: 'toggle-ambient' }
 
 const isDev = !app.isPackaged
 let mainWindow: BrowserWindow | null = null
+let floatingWindow: BrowserWindow | null = null
 let tray: Tray | null = null
-let isQuitting = false // 区分「关闭窗口」与「真正退出」
+let isQuitting = false
+let miniMode = false
+let savedNormalBounds: Rectangle | null = null
+let savedNormalMaximized = false
+interface FloatingDragSession {
+  originX: number
+  originY: number
+  width: number
+  height: number
+  cursorX: number
+  cursorY: number
+  active: boolean
+}
 
-function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 960,
-    minHeight: 640,
-    title: 'TimeRecoder',
-    backgroundColor: '#091017', // 与柔和深空冷蓝主题一致，避免启动时白闪
-    darkTheme: true, // Windows/Linux 使用深色系统标题栏
+let floatingAlign: 'right' | 'left' = 'right'
+let floatingExpanded = false
+let floatingPreExpandY: number | null = null
+let ignoreFloatingMovedUntil = 0
+let floatingMoveSaveTimer: ReturnType<typeof setTimeout> | null = null
+let floatingDragSession: FloatingDragSession | null = null
+let floatingDragTimer: ReturnType<typeof setInterval> | null = null
+
+function clearFloatingMoveSaveTimer(): void {
+  if (floatingMoveSaveTimer) {
+    clearTimeout(floatingMoveSaveTimer)
+    floatingMoveSaveTimer = null
+  }
+}
+
+function stopFloatingDragTimer(): void {
+  if (floatingDragTimer) {
+    clearInterval(floatingDragTimer)
+    floatingDragTimer = null
+  }
+}
+
+function applyFloatingDragStep(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed() || !floatingDragSession || !floatingDragSession.active) return
+  const cur = screen.getCursorScreenPoint()
+  const nextX = Math.round(floatingDragSession.originX + (cur.x - floatingDragSession.cursorX))
+  const nextY = Math.round(floatingDragSession.originY + (cur.y - floatingDragSession.cursorY))
+  const b = floatingWindow.getBounds()
+  if (b.x !== nextX || b.y !== nextY || b.width !== floatingDragSession.width || b.height !== floatingDragSession.height) {
+    ignoreFloatingMovedUntil = Date.now() + 80
+    floatingWindow.setBounds({
+      x: nextX,
+      y: nextY,
+      width: floatingDragSession.width,
+      height: floatingDragSession.height,
+    })
+  }
+}
+const windowMonitor = new WindowMonitor()
+
+let lastFloatingState: FloatingStatePayload = {
+  active: false,
+  paused: false,
+  mode: 'idle',
+  label: '准备专注',
+  timeText: '25:00',
+  progress: 0,
+  theme: 'dark',
+  accent: 'indigo',
+  defaultMin: 25,
+  todayFocusSec: 0,
+  dailyFocusGoalMin: 120,
+  todayGoalPct: 0,
+  todaySessions: 0,
+  overdueBreak: false,
+  upcomingEvent: null,
+  presets: [25, 50, 90],
+  widgetStyle: 'timer',
+  autoHideOnHover: false,
+  ambientOn: false,
+  ambientSceneLabel: '雨声',
+}
+
+interface TraySyncPayload {
+  active: boolean
+  paused: boolean
+  mode: 'focus' | 'break' | 'idle'
+  label: string
+  timeText: string
+  defaultMin: number
+}
+
+let lastTrayState: TraySyncPayload = {
+  active: false,
+  paused: false,
+  mode: 'idle',
+  label: '',
+  timeText: '',
+  defaultMin: 25,
+}
+
+interface PersistedWindowState {
+  x?: number
+  y?: number
+  width: number
+  height: number
+  isMaximized?: boolean
+  floatingX?: number
+  floatingY?: number
+  floatingRight?: number
+}
+
+const DEFAULT_WINDOW_STATE: PersistedWindowState = { width: 1280, height: 820 }
+
+function windowStatePath(): string {
+  return path.join(app.getPath('userData'), 'window-state.json')
+}
+
+function loadWindowState(): PersistedWindowState {
+  try {
+    const file = windowStatePath()
+    if (!existsSync(file)) return { ...DEFAULT_WINDOW_STATE }
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<PersistedWindowState>
+    const width = typeof raw.width === 'number' && raw.width >= 920 ? Math.round(raw.width) : DEFAULT_WINDOW_STATE.width
+    const height = typeof raw.height === 'number' && raw.height >= 620 ? Math.round(raw.height) : DEFAULT_WINDOW_STATE.height
+    const floatingMeta = {
+      ...(typeof raw.floatingX === 'number' ? { floatingX: Math.round(raw.floatingX) } : {}),
+      ...(typeof raw.floatingY === 'number' ? { floatingY: Math.round(raw.floatingY) } : {}),
+      ...(typeof raw.floatingRight === 'number' ? { floatingRight: Math.round(raw.floatingRight) } : {}),
+    }
+    if (typeof raw.x === 'number' && typeof raw.y === 'number') {
+      const candidate: Rectangle = { x: Math.round(raw.x), y: Math.round(raw.y), width, height }
+      const display = screen.getDisplayMatching(candidate)
+      const area = display.workArea
+      const visible =
+        candidate.x + candidate.width > area.x + 80 &&
+        candidate.x < area.x + area.width - 80 &&
+        candidate.y + candidate.height > area.y + 80 &&
+        candidate.y < area.y + area.height - 80
+      if (visible) {
+        return { ...candidate, isMaximized: raw.isMaximized === true, ...floatingMeta }
+      }
+    }
+    return { width, height, isMaximized: raw.isMaximized === true, ...floatingMeta }
+  } catch {
+    return { ...DEFAULT_WINDOW_STATE }
+  }
+}
+
+function persistWindowState(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  try {
+    const file = windowStatePath()
+    mkdirSync(path.dirname(file), { recursive: true })
+    if (miniMode && savedNormalBounds) {
+      writeFileSync(file, JSON.stringify({ ...savedNormalBounds, isMaximized: savedNormalMaximized }), 'utf8')
+      return
+    }
+    const isMaximized = mainWindow.isMaximized()
+    const bounds = isMaximized ? mainWindow.getNormalBounds() : mainWindow.getBounds()
+    const floatingBounds = floatingWindow && !floatingWindow.isDestroyed() ? floatingWindow.getBounds() : null
+    const state: PersistedWindowState = {
+      x: bounds.x,
+      y: bounds.y,
+      width: Math.max(920, bounds.width),
+      height: Math.max(620, bounds.height),
+      isMaximized,
+      ...(floatingBounds
+        ? { floatingX: floatingBounds.x, floatingY: floatingBounds.y, floatingRight: floatingBounds.x + floatingBounds.width }
+        : savedFloatingPos ?? {}),
+    }
+    writeFileSync(file, JSON.stringify(state), 'utf8')
+  } catch {
+    // 忽略写入失败，不影响应用关闭
+  }
+}
+
+let savedFloatingPos: { floatingX?: number; floatingY?: number; floatingRight?: number } | null = null
+
+function createFloatingWindow() {
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.show()
+    floatingWindow.focus()
+    return floatingWindow
+  }
+
+  const state = loadWindowState()
+  savedFloatingPos = {
+    floatingX: state.floatingX,
+    floatingY: state.floatingY,
+    floatingRight: state.floatingRight,
+  }
+  const primary = screen.getPrimaryDisplay().workArea
+  const w = 220
+  const h = 74
+  let x = primary.x + primary.width - w - 12
+  let y = primary.y + 12
+
+  if (typeof state.floatingY === 'number' && (typeof state.floatingRight === 'number' || typeof state.floatingX === 'number')) {
+    const candX = typeof state.floatingRight === 'number'
+      ? Math.round(state.floatingRight - w)
+      : Math.round(state.floatingX!)
+    const candY = Math.round(state.floatingY)
+    const candidate: Rectangle = { x: candX, y: candY, width: w, height: h }
+    const d = screen.getDisplayMatching(candidate).workArea
+    if (
+      candidate.x + w > d.x + 40 &&
+      candidate.x < d.x + d.width - 40 &&
+      candidate.y + 40 > d.y &&
+      candidate.y < d.y + d.height - 40
+    ) {
+      x = candidate.x
+      y = candidate.y
+    }
+  }
+
+  const isMac = process.platform === 'darwin'
+  floatingAlign = 'right'
+  floatingExpanded = false
+  floatingPreExpandY = null
+  ignoreFloatingMovedUntil = 0
+  clearFloatingMoveSaveTimer()
+  stopFloatingDragTimer()
+  floatingDragSession = null
+  floatingWindow = new BrowserWindow({
+    x,
+    y,
+    width: w,
+    height: h,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    backgroundColor: '#00000000',
+    ...(isMac ? { vibrancy: 'hud' as const } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -29,11 +303,135 @@ function createWindow() {
     },
   })
 
+  floatingWindow.setAlwaysOnTop(true, 'floating')
+  try {
+    floatingWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  } catch {
+    // ignore on platforms without workspace support
+  }
+
+  if (process.platform === 'win32') {
+    floatingWindow.hookWindowMessage(0x00A5, () => {
+      if (!floatingWindow || floatingWindow.isDestroyed()) return
+      floatingWindow.setEnabled(false)
+      setTimeout(() => {
+        if (floatingWindow && !floatingWindow.isDestroyed()) {
+          floatingWindow.setEnabled(true)
+          floatingWindow.webContents.send('floating-toggle-menu')
+        }
+      }, 0)
+    })
+  }
+
+  if (isDev) {
+    void floatingWindow.loadURL('http://localhost:5173/?window=floating')
+  } else {
+    const indexPath = path.join(process.resourcesPath, 'dist', 'index.html')
+    floatingWindow.loadFile(indexPath, { query: { window: 'floating' } }).catch(() => {
+      const fallback = path.join(__dirname, '..', 'dist', 'index.html')
+      floatingWindow?.loadFile(fallback, { query: { window: 'floating' } })
+    })
+  }
+
+  floatingWindow.webContents.on('did-finish-load', () => {
+    if (floatingWindow && !floatingWindow.isDestroyed()) {
+      floatingWindow.webContents.send('floating-state', lastFloatingState)
+    }
+  })
+
+  floatingWindow.on('moved', () => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return
+    if (Date.now() < ignoreFloatingMovedUntil || floatingDragSession) return
+    floatingPreExpandY = null
+    const b = floatingWindow.getBounds()
+    savedFloatingPos = { floatingX: b.x, floatingY: b.y, floatingRight: b.x + b.width }
+    clearFloatingMoveSaveTimer()
+    floatingMoveSaveTimer = setTimeout(() => {
+      floatingMoveSaveTimer = null
+      persistWindowState()
+    }, 250)
+  })
+
+  floatingWindow.on('closed', () => {
+    clearFloatingMoveSaveTimer()
+    stopFloatingDragTimer()
+    floatingWindow = null
+    floatingDragSession = null
+    floatingAlign = 'right'
+    floatingExpanded = false
+    floatingPreExpandY = null
+    ignoreFloatingMovedUntil = 0
+    rebuildTrayMenu()
+  })
+
+  rebuildTrayMenu()
+  return floatingWindow
+}
+
+function toggleFloatingWindow(forceShow?: boolean): boolean {
+  const isOpen = !!floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible()
+  const target = forceShow !== undefined ? forceShow : !isOpen
+  if (target) {
+    createFloatingWindow()
+    return true
+  }
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    const b = floatingWindow.getBounds()
+    savedFloatingPos = { floatingX: b.x, floatingY: b.y, floatingRight: b.x + b.width }
+    persistWindowState()
+    floatingWindow.close()
+    floatingWindow = null
+  }
+  rebuildTrayMenu()
+  return false
+}
+
+function titleBarOverlayFor(theme: 'dark' | 'light') {
+  return theme === 'light'
+    ? { color: '#00000000', symbolColor: '#1D1D1F', height: 32 }
+    : { color: '#00000000', symbolColor: '#F5F5F7', height: 32 }
+}
+
+function createWindow() {
+  const initial = loadWindowState()
+  const isMac = process.platform === 'darwin'
+  const isWin = process.platform === 'win32'
+  const iconCandidates = [
+    path.join(__dirname, '..', 'build', 'icon.png'),
+    path.join(process.resourcesPath, 'build', 'icon.png'),
+  ]
+  const iconPath = iconCandidates.find((p) => existsSync(p))
+  mainWindow = new BrowserWindow({
+    x: initial.x,
+    y: initial.y,
+    width: initial.width,
+    height: initial.height,
+    minWidth: 920,
+    minHeight: 620,
+    title: 'TimeRecoder',
+    ...(iconPath ? { icon: iconPath } : {}),
+    backgroundColor: '#141416',
+    darkTheme: true,
+    ...(isMac
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 }, vibrancy: 'under-window' as const }
+      : isWin
+        ? { titleBarStyle: 'hidden' as const, titleBarOverlay: titleBarOverlayFor('dark') }
+        : {}),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+
+  if (initial.isMaximized) {
+    mainWindow.maximize()
+  }
+
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173')
     mainWindow.webContents.openDevTools({ mode: 'detach' })
   } else {
-    // 打包后：渲染产物在 app 根目录的 dist 下
     const indexPath = path.join(process.resourcesPath, 'dist', 'index.html')
     mainWindow.loadFile(indexPath).catch(() => {
       const fallback = path.join(__dirname, '..', 'dist', 'index.html')
@@ -41,91 +439,188 @@ function createWindow() {
     })
   }
 
-  // 关闭按钮隐藏到托盘（后台继续做自动追踪），真正退出走托盘菜单
+  let saveTimer: ReturnType<typeof setTimeout> | null = null
+  const scheduleSave = () => {
+    if (miniMode) return
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => persistWindowState(), 400)
+  }
+  mainWindow.on('resize', scheduleSave)
+  mainWindow.on('move', scheduleSave)
+  mainWindow.on('maximize', scheduleSave)
+  mainWindow.on('unmaximize', scheduleSave)
+
   mainWindow.on('close', (event) => {
+    persistWindowState()
     if (!isQuitting) {
       event.preventDefault()
       mainWindow?.hide()
     }
   })
   mainWindow.on('closed', () => {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null }
     mainWindow = null
   })
 }
 
-/** 显示并聚焦主窗口 */
 function showWindow() {
   if (!mainWindow) createWindow()
   else {
+    if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
   }
 }
 
-/** 切换主窗口显示/隐藏 */
 function toggleWindow() {
   if (!mainWindow) { createWindow(); return }
   if (mainWindow.isVisible() && !mainWindow.isMinimized()) mainWindow.hide()
   else showWindow()
 }
 
-/** 向渲染进程发送托盘/快捷键动作 */
 function sendToRenderer(action: string) {
   mainWindow?.webContents.send('app-action', action)
 }
 
-/** 构建系统托盘及其右键菜单 */
-function createTray() {
-  if (tray) return
-  // 图标由代码生成的合法 PNG data URL 加载（已验证签名/尺寸正确）
-  const icon = nativeImage.createFromDataURL(makeTrayIconDataURL(32))
-  tray = new Tray(icon)
-  tray.setToolTip('TimeRecoder · 专注记录时间')
+function applyMiniMode(enabled: boolean): boolean {
+  if (!mainWindow || mainWindow.isDestroyed()) return miniMode
+  if (enabled === miniMode) return miniMode
 
-  const menu = Menu.buildFromTemplate([
+  if (enabled) {
+    savedNormalMaximized = mainWindow.isMaximized()
+    savedNormalBounds = savedNormalMaximized ? mainWindow.getNormalBounds() : mainWindow.getBounds()
+    if (savedNormalMaximized) mainWindow.unmaximize()
+
+    const display = screen.getDisplayMatching(savedNormalBounds)
+    const area = display.workArea
+    const miniW = 368
+    const miniH = 152
+    const x = Math.round(area.x + area.width - miniW - 24)
+    const y = Math.round(area.y + area.height - miniH - 24)
+
+    mainWindow.setMinimumSize(320, 140)
+    mainWindow.setResizable(false)
+    mainWindow.setAlwaysOnTop(true, 'floating')
+    mainWindow.setBounds({ x, y, width: miniW, height: miniH })
+    mainWindow.show()
+    miniMode = true
+  } else {
+    mainWindow.setAlwaysOnTop(false)
+    mainWindow.setResizable(true)
+    mainWindow.setMinimumSize(920, 620)
+    if (savedNormalBounds) {
+      mainWindow.setBounds(savedNormalBounds)
+      if (savedNormalMaximized) mainWindow.maximize()
+    } else {
+      mainWindow.setSize(DEFAULT_WINDOW_STATE.width, DEFAULT_WINDOW_STATE.height)
+      mainWindow.center()
+    }
+    miniMode = false
+  }
+  rebuildTrayMenu()
+  return miniMode
+}
+
+function makeTrayIcon(active: boolean) {
+  return nativeImage.createFromDataURL(makeTrayIconDataURL(32, active))
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return
+  const s = lastTrayState
+  const isFocusing = s.active && s.mode === 'focus'
+  const statusLine = !s.active
+    ? 'TimeRecoder · 待机中'
+    : s.mode === 'break'
+      ? `TimeRecoder · 休息中 ${s.timeText}`
+      : `TimeRecoder · ${s.paused ? '已暂停' : '专注中'} ${s.timeText}${s.label ? ` · ${s.label}` : ''}`
+
+  tray.setToolTip(statusLine)
+
+  const template: Electron.MenuItemConstructorOptions[] = [
     { label: '显示 / 隐藏窗口', click: toggleWindow },
+    {
+      label: floatingWindow && !floatingWindow.isDestroyed() ? '关闭桌面悬浮窗' : '打开桌面悬浮窗',
+      click: () => toggleFloatingWindow(),
+    },
     { type: 'separator' },
-    { label: '开始专注（30 分钟）', click: () => sendToRenderer('start-focus') },
-    { label: '结束当前专注', click: () => sendToRenderer('finish-focus') },
+  ]
+
+  if (isFocusing) {
+    template.push(
+      { label: s.paused ? '继续专注' : '暂停专注', click: () => sendToRenderer('pause-resume-focus') },
+      { label: '结束当前专注', click: () => sendToRenderer('finish-focus') },
+    )
+  } else {
+    const mins = Number.isFinite(s.defaultMin) && s.defaultMin > 0 ? Math.round(s.defaultMin) : 25
+    template.push({ label: `开始专注（${mins} 分钟）`, click: () => sendToRenderer('start-focus') })
+  }
+
+  template.push(
     { type: 'separator' },
     { label: '打开设置', click: () => { showWindow(); sendToRenderer('goto-settings') } },
     { type: 'separator' },
-    {
-      label: '退出 TimeRecoder',
-      click: () => { isQuitting = true; app.quit() },
-    },
-  ])
-  tray.setContextMenu(menu)
-  tray.on('click', toggleWindow) // 左键点击切换窗口
+    { label: '退出 TimeRecoder', click: () => { isQuitting = true; app.quit() } },
+  )
+
+  tray.setContextMenu(Menu.buildFromTemplate(template))
 }
 
-/** 注册全局快捷键（失焦时也可用） */
+function createTray() {
+  if (tray) return
+  tray = new Tray(makeTrayIcon(false))
+  rebuildTrayMenu()
+  tray.on('click', toggleWindow)
+}
+
 function registerShortcuts() {
-  // 专注开关：Ctrl/Cmd + Shift + F
   globalShortcut.register('CommandOrControl+Shift+F', () => sendToRenderer('toggle-focus'))
-  // 显示/隐藏窗口：Ctrl/Cmd + Shift + D
   globalShortcut.register('CommandOrControl+Shift+D', () => toggleWindow())
 }
 
-app.whenReady().then(() => {
-  // 移除 Electron 默认应用菜单（File/Edit/View/Window/Help），只保留托盘与全局快捷键入口
-  Menu.setApplicationMenu(null)
-  createWindow()
-  createTray()
-  registerShortcuts()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) showWindow()
-  })
-})
+function registerPowerEvents() {
+  const sendPower = (evt: 'suspend' | 'resume' | 'lock-screen' | 'unlock-screen') => {
+    mainWindow?.webContents.send('system-power', evt)
+  }
+  powerMonitor.on('suspend', () => sendPower('suspend'))
+  powerMonitor.on('resume', () => sendPower('resume'))
+  powerMonitor.on('lock-screen', () => sendPower('lock-screen'))
+  powerMonitor.on('unlock-screen', () => sendPower('unlock-screen'))
+}
 
-// 退出握手：先让渲染进程结算自动追踪当前段并落库，再真正退出。
-// 带 2 秒兜底，避免渲染进程无响应时卡死退出流程。
+// 单实例锁：重复启动时唤醒已有窗口
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    showWindow()
+  })
+
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null)
+    createWindow()
+    createTray()
+    registerShortcuts()
+    registerPowerEvents()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) showWindow()
+    })
+  })
+}
+
+// 退出握手：先让渲染进程结算自动追踪当前段并落库，再真正退出（2 秒兜底）
 let quitConfirmed = false
 let quitFallback: ReturnType<typeof setTimeout> | null = null
 
 app.on('before-quit', (event) => {
   isQuitting = true
-  if (quitConfirmed) return // 握手已完成或已兜底放行
+  persistWindowState()
+  if (quitConfirmed) return
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    quitConfirmed = true
+    return
+  }
   event.preventDefault()
   sendToRenderer('prepare-quit')
   quitFallback = setTimeout(() => {
@@ -142,20 +637,196 @@ ipcMain.on('quit-ready', () => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  windowMonitor.dispose()
+  clearFloatingMoveSaveTimer()
+  stopFloatingDragTimer()
+  floatingDragSession = null
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.destroy()
+    floatingWindow = null
+  }
 })
 
 app.on('window-all-closed', () => {
-  // 有托盘时常驻后台，不因窗口关闭而退出
   if (!tray && process.platform !== 'darwin') app.quit()
 })
 
-// 允许渲染进程打开外部链接（系统默认浏览器）
+ipcMain.on('sync-tray-state', (_e, payload: Partial<TraySyncPayload>) => {
+  const prevActive = lastTrayState.active && !lastTrayState.paused
+  lastTrayState = {
+    active: payload.active === true,
+    paused: payload.paused === true,
+    mode: payload.mode === 'focus' || payload.mode === 'break' ? payload.mode : 'idle',
+    label: typeof payload.label === 'string' ? payload.label.slice(0, 60) : '',
+    timeText: typeof payload.timeText === 'string' ? payload.timeText.slice(0, 20) : '',
+    defaultMin: typeof payload.defaultMin === 'number' && payload.defaultMin > 0 ? payload.defaultMin : 25,
+  }
+  const nextActive = lastTrayState.active && !lastTrayState.paused
+  if (tray && prevActive !== nextActive) {
+    tray.setImage(makeTrayIcon(nextActive))
+  }
+  rebuildTrayMenu()
+})
+
+ipcMain.handle('set-mini-mode', (_e, enabled: boolean) => applyMiniMode(enabled === true))
+
+ipcMain.handle('toggle-floating-window', (_e, show?: boolean) => toggleFloatingWindow(show))
+
+ipcMain.on('floating-state-sync', (_e, payload: FloatingStatePayload) => {
+  lastFloatingState = payload
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.webContents.send('floating-state', payload)
+  }
+})
+
+ipcMain.handle('get-floating-state', () => lastFloatingState)
+
+ipcMain.on('floating-set-ignore-mouse', () => {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return
+  floatingWindow.setIgnoreMouseEvents(false)
+})
+
+ipcMain.handle('floating-resize', (_e, payload: { width: number; height: number }) => {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return 'right'
+  const nextW = Math.max(72, Math.min(420, Math.round(Number(payload?.width) || 200)))
+  const nextH = Math.max(64, Math.min(540, Math.round(Number(payload?.height) || 74)))
+  const b = floatingWindow.getBounds()
+  const area = screen.getDisplayMatching(b).workArea
+  const nextExpanded = nextH > 110
+
+  if (!floatingExpanded && nextExpanded) {
+    if (b.x + b.width - nextW < area.x + 6 && b.x + nextW <= area.x + area.width - 6) {
+      floatingAlign = 'left'
+    } else {
+      floatingAlign = 'right'
+    }
+    if (b.y + nextH > area.y + area.height - 6) {
+      floatingPreExpandY = b.y
+    }
+  }
+
+  const alignUsed: 'left' | 'right' = floatingAlign
+  let nextX = alignUsed === 'left' ? b.x : Math.round(b.x + b.width - nextW)
+  if (nextExpanded) {
+    nextX = Math.max(area.x, Math.min(area.x + area.width - nextW, nextX))
+  }
+
+  let nextY = b.y
+  if (nextExpanded) {
+    if (nextY + nextH > area.y + area.height - 6) {
+      nextY = Math.max(area.y, area.y + area.height - nextH - 6)
+    }
+  } else if (floatingExpanded && !nextExpanded) {
+    if (floatingPreExpandY !== null) {
+      nextY = floatingPreExpandY
+      floatingPreExpandY = null
+    }
+  }
+
+  if (b.x !== nextX || b.y !== nextY || b.width !== nextW || b.height !== nextH) {
+    ignoreFloatingMovedUntil = Date.now() + 140
+    floatingWindow.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH })
+  }
+
+  floatingExpanded = nextExpanded
+  if (!nextExpanded) {
+    floatingAlign = 'right'
+    return 'right'
+  }
+  return alignUsed
+})
+
+ipcMain.on('floating-drag-start', () => {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return
+  const b = floatingWindow.getBounds()
+  const cur = screen.getCursorScreenPoint()
+  stopFloatingDragTimer()
+  floatingDragSession = {
+    originX: b.x,
+    originY: b.y,
+    width: b.width,
+    height: b.height,
+    cursorX: cur.x,
+    cursorY: cur.y,
+    active: false,
+  }
+})
+
+ipcMain.on('floating-drag-move', () => {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return
+  if (!floatingDragSession) {
+    const b = floatingWindow.getBounds()
+    const cur = screen.getCursorScreenPoint()
+    floatingDragSession = {
+      originX: b.x,
+      originY: b.y,
+      width: b.width,
+      height: b.height,
+      cursorX: cur.x,
+      cursorY: cur.y,
+      active: true,
+    }
+  } else {
+    floatingDragSession.active = true
+  }
+  applyFloatingDragStep()
+  if (!floatingDragTimer) {
+    floatingDragTimer = setInterval(applyFloatingDragStep, 12)
+  }
+})
+
+ipcMain.on('floating-drag-end', () => {
+  stopFloatingDragTimer()
+  const wasActive = Boolean(floatingDragSession?.active)
+  floatingDragSession = null
+  if (wasActive && floatingWindow && !floatingWindow.isDestroyed()) {
+    const b = floatingWindow.getBounds()
+    savedFloatingPos = { floatingX: b.x, floatingY: b.y, floatingRight: b.x + b.width }
+    persistWindowState()
+  }
+})
+
+ipcMain.on('floating-command', (_e, rawCmd: FloatingCommand | string) => {
+  const cmd: FloatingCommand | null =
+    typeof rawCmd === 'string'
+      ? rawCmd === 'start'
+        ? { type: 'start' }
+        : rawCmd === 'pause' || rawCmd === 'resume' || rawCmd === 'finish' || rawCmd === 'skip-break' || rawCmd === 'show-main' || rawCmd === 'close-floating'
+          ? { type: rawCmd }
+          : null
+      : rawCmd && typeof rawCmd === 'object' && typeof rawCmd.type === 'string'
+        ? rawCmd
+        : null
+  if (!cmd) return
+  if (cmd.type === 'show-main') {
+    showWindow()
+    return
+  }
+  if (cmd.type === 'close-floating') {
+    toggleFloatingWindow(false)
+    return
+  }
+  mainWindow?.webContents.send('floating-action', cmd)
+})
+
+ipcMain.on('sync-window-theme', (_e, theme: string) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const mode: 'dark' | 'light' = theme === 'light' ? 'light' : 'dark'
+  mainWindow.setBackgroundColor(mode === 'light' ? '#F2F2F5' : '#141416')
+  if (typeof mainWindow.setTitleBarOverlay === 'function') {
+    try {
+      mainWindow.setTitleBarOverlay(titleBarOverlayFor(mode))
+    } catch {
+      // ignore on unsupported platforms
+    }
+  }
+})
+
 ipcMain.handle('open-external', (_e, url: string) => {
   if (/^https?:\/\//.test(url)) return shell.openExternal(url)
   return
 })
 
-// 系统通知：专注结束 / 休息提醒
 ipcMain.handle('notify', (_e, payload: { title: string; body: string }) => {
   if (Notification.isSupported()) {
     new Notification({ title: payload.title, body: payload.body }).show()
@@ -174,7 +845,6 @@ ipcMain.handle('pick-folder', async () => {
   return result.filePaths[0]
 })
 
-/** 仅允许写入 .md 文件，且目标必须在 baseDir 内（防路径穿越） */
 ipcMain.handle('write-daily-note', async (_e, payload: { baseDir: string; fileName: string; content: string }) => {
   const { baseDir, fileName, content } = payload
   if (!baseDir || !fileName || typeof content !== 'string') throw new Error('参数不完整')
@@ -189,7 +859,6 @@ ipcMain.handle('write-daily-note', async (_e, payload: { baseDir: string; fileNa
   return target
 })
 
-/** 检查文件夹是否存在且可写（用于设置页状态提示） */
 ipcMain.handle('check-folder', async (_e, folder: string) => {
   if (!folder) return { ok: false, reason: '未设置' }
   try {
@@ -200,60 +869,9 @@ ipcMain.handle('check-folder', async (_e, folder: string) => {
   }
 })
 
-// Phase 2：读取本机活动窗口信息（进程名 + 标题），用于自动时间追踪
-const ACTIVE_WINDOW_PS = `
-  Add-Type @"
-    using System;
-    using System.Runtime.InteropServices;
-    using System.Text;
-    public class Win32 {
-      [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-      [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
-      [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-    }
-  "@
-  $w = [Win32]::GetForegroundWindow()
-  $procId = [uint32]0
-  [Win32]::GetWindowThreadProcessId($w, [ref]$procId) | Out-Null
-  $appName = ''
-  try { $appName = (Get-Process -Id $procId -ErrorAction Stop).ProcessName } catch {}
-  $sb = New-Object System.Text.StringBuilder 512
-  [Win32]::GetWindowText($w, $sb, 512) | Out-Null
-  $title = $sb.ToString()
-  $json = @{ app = $appName; title = $title } | ConvertTo-Json -Compress -Depth 3
-  # 用 Base64 传输，规避 Windows 控制台代码页导致的中文乱码
-  $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
-  Write-Output ([System.Convert]::ToBase64String($bytes))
-`
+// 前台窗口与空闲监测（常驻 PowerShell 子进程）
+ipcMain.handle('active-window-info', async () => JSON.stringify(await windowMonitor.query()))
+ipcMain.handle('active-window-title', async () => (await windowMonitor.query()).title)
 
-interface ActiveWindowInfo { app: string; title: string }
-
-async function readActiveWindow(): Promise<ActiveWindowInfo> {
-  if (process.platform !== 'win32') return { app: '', title: '' }
-  try {
-    const { stdout } = await execFileAsync(
-      'powershell',
-      ['-NoProfile', '-NonInteractive', '-Command', ACTIVE_WINDOW_PS],
-      { encoding: 'ascii', timeout: 3000, windowsHide: true },
-    )
-    // 输出为单行 Base64（UTF-8 JSON），解码后再解析，避免中文乱码
-    const b64 = stdout.replace(/\s+/g, '')
-    const json = Buffer.from(b64, 'base64').toString('utf8')
-    const parsed = JSON.parse(json) as Partial<ActiveWindowInfo>
-    return { app: String(parsed.app ?? ''), title: String(parsed.title ?? '') }
-  } catch {
-    return { app: '', title: '' }
-  }
-}
-
-// 返回结构化 JSON 字符串（渲染进程侧解析），避免依赖 IPC 结构化克隆的类型丢失
-ipcMain.handle('active-window-info', async () => JSON.stringify(await readActiveWindow()))
-
-// 兼容旧接口：仅返回标题
-ipcMain.handle('active-window-title', async () => (await readActiveWindow()).title)
-
-// 供渲染进程判断是否 packaged
 ipcMain.handle('is-dev', () => isDev)
-
-// 便于定位资源路径（调试用）
 ipcMain.handle('resources-path', () => process.resourcesPath)

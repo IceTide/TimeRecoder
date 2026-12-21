@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import { AUTO_STORAGE_KEY, FOCUS_STORAGE_KEY } from '../utils/storageKeys'
+import { AUTO_STORAGE_KEY, FOCUS_STORAGE_KEY } from '../domain/storageKeys'
 import type {
   CalendarEvent,
   FocusSession,
@@ -19,12 +19,22 @@ class TimeRecoderDB extends Dexie {
 
   constructor() {
     super('TimeRecoder')
+    // 保留 v1 结构完全不变，确保旧用户升级零迁移风险
     this.version(1).stores({
       projects: '++id, name, createdAt',
       tasks: '++id, title, projectId, status, priority, dueDate, createdAt',
       timeEntries: '++id, taskId, projectId, category, startAt, endAt, source',
       focusSessions: '++id, taskId, startAt, endAt, status',
       events: '++id, startAt, endAt, type, taskId',
+      settings: 'key',
+    })
+    // v2 增加 events.projectId 索引与 tasks.completedAt 索引（所有新字段均为可选）
+    this.version(2).stores({
+      projects: '++id, name, createdAt',
+      tasks: '++id, title, projectId, status, priority, dueDate, createdAt, completedAt',
+      timeEntries: '++id, taskId, projectId, category, startAt, endAt, source',
+      focusSessions: '++id, taskId, startAt, endAt, status',
+      events: '++id, startAt, endAt, type, taskId, projectId',
       settings: 'key',
     })
   }
@@ -35,28 +45,36 @@ export const db = new TimeRecoderDB()
 // ---------- 项目 ----------
 export const getProjects = () => db.projects.toArray()
 export const addProject = (p: Project) => db.projects.add(p)
+export const putProject = (p: Project) => db.projects.put(p)
 export const updateProject = (id: number, changes: Partial<Project>) =>
   db.projects.update(id, changes)
 export const deleteProject = async (id: number) => {
-  // 任务和已记录的时间都要解绑，否则统计里仍留着指向已删除项目的引用
-  await db.tasks.where('projectId').equals(id).modify({ projectId: undefined })
-  await db.timeEntries.where('projectId').equals(id).modify({ projectId: undefined })
-  await db.projects.delete(id)
+  await db.transaction('rw', [db.projects, db.tasks, db.timeEntries, db.events], async () => {
+    await db.tasks.where('projectId').equals(id).modify({ projectId: undefined })
+    await db.timeEntries.where('projectId').equals(id).modify({ projectId: undefined })
+    await db.events.where('projectId').equals(id).modify({ projectId: undefined })
+    await db.projects.delete(id)
+  })
 }
 
 // ---------- 任务 ----------
 export const getTasks = () => db.tasks.toArray()
 export const addTask = (t: Task) => db.tasks.add(t)
+export const putTask = (t: Task) => db.tasks.put(t)
 export const updateTask = (id: number, changes: Partial<Task>) => db.tasks.update(id, changes)
 export const deleteTask = async (id: number) => {
-  await db.timeEntries.where('taskId').equals(id).modify({ taskId: undefined })
-  await db.focusSessions.where('taskId').equals(id).modify({ taskId: undefined })
-  await db.tasks.delete(id)
+  await db.transaction('rw', [db.tasks, db.timeEntries, db.focusSessions, db.events], async () => {
+    await db.timeEntries.where('taskId').equals(id).modify({ taskId: undefined })
+    await db.focusSessions.where('taskId').equals(id).modify({ taskId: undefined })
+    await db.events.where('taskId').equals(id).modify({ taskId: undefined })
+    await db.tasks.delete(id)
+  })
 }
 
 // ---------- 时间条目 ----------
 export const getEntries = () => db.timeEntries.toArray()
 export const addEntry = (e: TimeEntry) => db.timeEntries.add(e)
+export const putEntry = (e: TimeEntry) => db.timeEntries.put(e)
 export const updateEntry = (id: number, changes: Partial<TimeEntry>) =>
   db.timeEntries.update(id, changes)
 export const deleteEntry = (id: number) => db.timeEntries.delete(id)
@@ -70,12 +88,14 @@ export const updateSession = (id: number, changes: Partial<FocusSession>) =>
 // ---------- 日程 ----------
 export const getEvents = () => db.events.toArray()
 export const addEvent = (e: CalendarEvent) => db.events.add(e)
-export const addEvents = (events: CalendarEvent[]) => db.events.bulkAdd(events)
+export const putEvent = (e: CalendarEvent) => db.events.put(e)
+export const addEvents = (events: CalendarEvent[]) => db.events.bulkAdd(events, { allKeys: true })
 export const updateEvent = (id: number, changes: Partial<CalendarEvent>) =>
   db.events.update(id, changes)
 export const deleteEvent = (id: number) => db.events.delete(id)
 
 // ---------- 设置 ----------
+export const getAllSettings = () => db.settings.toArray()
 export const getSetting = async <T>(key: string, fallback: T): Promise<T> => {
   const row = await db.settings.get(key)
   return row ? (row.value as T) : fallback
@@ -83,13 +103,50 @@ export const getSetting = async <T>(key: string, fallback: T): Promise<T> => {
 export const setSetting = (key: string, value: unknown) =>
   db.settings.put({ key, value })
 
-// ---------- 备份 / 恢复 ----------
-/** 运行态仅用于备份留档；恢复时一律清空，避免旧自动段/专注段跨越恢复点续写 */
+export async function clearAllData(): Promise<void> {
+  await db.transaction(
+    'rw',
+    [db.projects, db.tasks, db.timeEntries, db.focusSessions, db.events, db.settings],
+    async () => {
+      await Promise.all([
+        db.projects.clear(),
+        db.tasks.clear(),
+        db.timeEntries.clear(),
+        db.focusSessions.clear(),
+        db.events.clear(),
+        db.settings.clear(),
+      ])
+    },
+  )
+  try {
+    localStorage.removeItem(AUTO_STORAGE_KEY)
+    localStorage.removeItem(FOCUS_STORAGE_KEY)
+  } catch {
+    // 忽略隐私模式下 localStorage 限制
+  }
+}
+
+// ---------- 备份 / 恢复（兼容 v1 与 v2） ----------
+export interface BackupPayload {
+  version: 1 | 2
+  exportedAt: number
+  projects: Project[]
+  tasks: Task[]
+  timeEntries: TimeEntry[]
+  focusSessions: FocusSession[]
+  events: CalendarEvent[]
+  settings: Setting[]
+  runtime?: {
+    autoSegment: unknown
+    focusState: unknown
+  }
+}
+
 function readRuntime() {
   const read = (key: string) => {
     try {
       const raw = localStorage.getItem(key)
-      return raw ? JSON.parse(raw) as unknown : null
+      return raw ? (JSON.parse(raw) as unknown) : null
     } catch {
       return null
     }
@@ -100,7 +157,7 @@ function readRuntime() {
   }
 }
 
-export async function exportBackup() {
+export async function exportBackup(): Promise<BackupPayload> {
   const [projects, tasks, timeEntries, focusSessions, events, settings] = await Promise.all([
     db.projects.toArray(),
     db.tasks.toArray(),
@@ -110,47 +167,73 @@ export async function exportBackup() {
     db.settings.toArray(),
   ])
   return {
-    version: 1, exportedAt: Date.now(), projects, tasks, timeEntries, focusSessions, events, settings,
+    version: 2,
+    exportedAt: Date.now(),
+    projects,
+    tasks,
+    timeEntries,
+    focusSessions,
+    events,
+    settings,
     runtime: readRuntime(),
   }
 }
 
-/** 校验备份文件结构，避免脏数据覆盖现有数据 */
-export function validateBackup(data: unknown): data is Awaited<ReturnType<typeof exportBackup>> {
+/** 校验备份文件结构：同时支持 v1 和 v2，拦截非法时间数值 */
+export function validateBackup(data: unknown): data is BackupPayload {
   if (!data || typeof data !== 'object') return false
   const d = data as Record<string, unknown>
-  if (d.version !== 1) return false
-  if (!['projects', 'tasks', 'timeEntries', 'focusSessions', 'events', 'settings']
-    .every((key) => Array.isArray(d[key]))) return false
-  // 时间条目是最容易产生脏数据的表：拒绝 NaN/Infinity，避免统计与导出出现空洞
+  if (d.version !== 1 && d.version !== 2) return false
+  if (
+    !['projects', 'tasks', 'timeEntries', 'focusSessions', 'events', 'settings'].every((key) =>
+      Array.isArray(d[key]),
+    )
+  ) {
+    return false
+  }
   return (d.timeEntries as unknown[]).every((row) => {
     if (!row || typeof row !== 'object') return false
     const e = row as Partial<TimeEntry>
-    return Number.isFinite(e.startAt) && Number.isFinite(e.endAt) && Number.isFinite(e.durationSec)
+    return (
+      typeof e.startAt === 'number' &&
+      Number.isFinite(e.startAt) &&
+      typeof e.endAt === 'number' &&
+      Number.isFinite(e.endAt) &&
+      typeof e.durationSec === 'number' &&
+      Number.isFinite(e.durationSec) &&
+      e.durationSec >= 0
+    )
   })
 }
 
-export async function importBackup(data: unknown) {
+export async function importBackup(data: unknown): Promise<void> {
   if (!validateBackup(data)) throw new Error('Invalid backup file')
-  await db.transaction('rw', [db.projects, db.tasks, db.timeEntries, db.focusSessions, db.events, db.settings], async () => {
-    await Promise.all([
-      db.projects.clear(), db.tasks.clear(), db.timeEntries.clear(),
-      db.focusSessions.clear(), db.events.clear(), db.settings.clear(),
-    ])
-    await Promise.all([
-      db.projects.bulkAdd(data.projects),
-      db.tasks.bulkAdd(data.tasks),
-      db.timeEntries.bulkAdd(data.timeEntries),
-      db.focusSessions.bulkAdd(data.focusSessions),
-      db.events.bulkAdd(data.events),
-      db.settings.bulkAdd(data.settings),
-    ])
-  })
-  // 恢复数据后不恢复半途的运行态：否则旧自动段可能跨越恢复点继续计时
+  await db.transaction(
+    'rw',
+    [db.projects, db.tasks, db.timeEntries, db.focusSessions, db.events, db.settings],
+    async () => {
+      await Promise.all([
+        db.projects.clear(),
+        db.tasks.clear(),
+        db.timeEntries.clear(),
+        db.focusSessions.clear(),
+        db.events.clear(),
+        db.settings.clear(),
+      ])
+      await Promise.all([
+        data.projects.length ? db.projects.bulkAdd(data.projects) : Promise.resolve(),
+        data.tasks.length ? db.tasks.bulkAdd(data.tasks) : Promise.resolve(),
+        data.timeEntries.length ? db.timeEntries.bulkAdd(data.timeEntries) : Promise.resolve(),
+        data.focusSessions.length ? db.focusSessions.bulkAdd(data.focusSessions) : Promise.resolve(),
+        data.events.length ? db.events.bulkAdd(data.events) : Promise.resolve(),
+        data.settings.length ? db.settings.bulkAdd(data.settings) : Promise.resolve(),
+      ])
+    },
+  )
   try {
     localStorage.removeItem(AUTO_STORAGE_KEY)
     localStorage.removeItem(FOCUS_STORAGE_KEY)
   } catch {
-    // 隐私模式下 localStorage 可能不可写，忽略即可；下次加载会按 session 状态兜底
+    // 忽略隐私模式限制
   }
 }

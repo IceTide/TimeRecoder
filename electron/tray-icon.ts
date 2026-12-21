@@ -22,61 +22,144 @@ function chunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([length, typeBuf, data, crc])
 }
 
-/** 颜色插值：左上蓝 -> 右下紫 */
-function lerp(a: number, b: number, t: number): number {
-  return Math.round(a + (b - a) * t)
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
+function blend(dst: [number, number, number, number], r: number, g: number, b: number, a: number): void {
+  const srcA = clamp01(a)
+  if (srcA <= 0) return
+  const outA = srcA + dst[3] * (1 - srcA)
+  if (outA <= 0) return
+  dst[0] = (r * srcA + dst[0] * dst[3] * (1 - srcA)) / outA
+  dst[1] = (g * srcA + dst[1] * dst[3] * (1 - srcA)) / outA
+  dst[2] = (b * srcA + dst[2] * dst[3] * (1 - srcA)) / outA
+  dst[3] = outA
+}
+
+function distToArc(
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  r: number,
+  startRad: number,
+  endRad: number,
+): { d: number; progress: number } {
+  const dx = px - cx
+  const dy = py - cy
+  const dist = Math.hypot(dx, dy)
+  let ang = Math.atan2(dy, dx)
+  while (ang < startRad) ang += Math.PI * 2
+  while (ang >= startRad + Math.PI * 2) ang -= Math.PI * 2
+  const span = endRad - startRad
+  if (ang <= endRad) {
+    return { d: Math.abs(dist - r), progress: span > 0 ? (ang - startRad) / span : 0 }
+  }
+  const sx = cx + Math.cos(startRad) * r
+  const sy = cy + Math.sin(startRad) * r
+  const ex = cx + Math.cos(endRad) * r
+  const ey = cy + Math.sin(endRad) * r
+  const ds = Math.hypot(px - sx, py - sy)
+  const de = Math.hypot(px - ex, py - ey)
+  return ds <= de ? { d: ds, progress: 0 } : { d: de, progress: 1 }
 }
 
 /**
- * 纯代码生成托盘图标：圆角方块 + 白色 "T"，蓝紫渐变。
- * 不依赖任何二进制资源文件，跨平台可用。
- * 返回 PNG 的 data URL，供 nativeImage.createFromDataURL 使用。
+ * 纯代码生成抗锯齿系统托盘图标（深空钛曜 · 极简时间切环）：
+ * 深色缎面钛金属圆角方标 + 铂白 230° 主切环 + 晴蓝 58° 焦点弧段；
+ * active 为 true 时右上角叠加深色镂空边与 Apple Green (#34C759) 状态点。
  */
-export function makeTrayIconDataURL(size = 32): string {
-  const radius = Math.round(size * 0.22)
+export function makeTrayIconDataURL(size = 32, active = false): string {
   const pixels = Buffer.alloc(size * size * 4)
+  const cx = (size - 1) / 2
+  const cy = (size - 1) / 2
+  const half = size * 0.45
+  const rCorner = size * 0.23
+  const ringR = size * 0.275
+  const arcWidth = Math.max(2.3, size * 0.108)
 
-  // 圆角矩形判定：是否在圆角外的角落区域
-  const inRoundedRect = (x: number, y: number): boolean => {
-    const cx = x < radius ? radius : x > size - 1 - radius ? size - 1 - radius : x
-    const cy = y < radius ? radius : y > size - 1 - radius ? size - 1 - radius : y
-    const dx = x - cx
-    const dy = y - cy
-    if ((x < radius || x > size - 1 - radius) && (y < radius || y > size - 1 - radius)) {
-      return dx * dx + dy * dy <= radius * radius
-    }
-    return true
+  const glowCx = cx + size * 0.16
+  const glowCy = cy - size * 0.15
+  const glowR = size * 0.36
+
+  const orbitStart = (20 * Math.PI) / 180
+  const orbitEnd = (250 * Math.PI) / 180
+  const focusStart = (-74 * Math.PI) / 180
+  const focusEnd = (-16 * Math.PI) / 180
+
+  const dotCx = size * 0.82
+  const dotCy = size * 0.18
+  const dotR = size * 0.105
+  const dotHaloR = dotR + Math.max(1.0, size * 0.036)
+
+  const signedBoxDist = (x: number, y: number): number => {
+    const qx = Math.abs(x - cx) - (half - rCorner)
+    const qy = Math.abs(y - cy) - (half - rCorner)
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rCorner
   }
-
-  // "T" 字的横杠与竖杠范围
-  const barTop = Math.round(size * 0.26)
-  const barH = Math.max(2, Math.round(size * 0.13))
-  const barLeft = Math.round(size * 0.2)
-  const barRight = size - barLeft
-  const stemL = Math.round(size * 0.44)
-  const stemR = stemL + Math.max(2, Math.round(size * 0.12))
-  const stemBottom = Math.round(size * 0.76)
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4
-      if (!inRoundedRect(x, y)) {
-        // 透明
-        pixels[i] = 0; pixels[i + 1] = 0; pixels[i + 2] = 0; pixels[i + 3] = 0
-        continue
+      const col: [number, number, number, number] = [0, 0, 0, 0]
+      const bd = signedBoxDist(x, y)
+
+      // 1) 深空钛曜圆角底板 + 右上微弱蓝光反射 + 细亮玻璃边缘
+      const bgAlpha = clamp01(0.5 - bd)
+      if (bgAlpha > 0) {
+        const normX = x / Math.max(1, size - 1)
+        const normY = y / Math.max(1, size - 1)
+        const t = clamp01(normX * 0.35 + normY * 0.65)
+        const baseR = 46 - t * 30
+        const baseG = 48 - t * 31
+        const baseB = 55 - t * 34
+        blend(col, baseR, baseG, baseB, bgAlpha)
+
+        const gd = clamp01(Math.hypot(x - glowCx, y - glowCy) / glowR)
+        const glowStrength = (1 - gd) * (1 - gd) * 0.28
+        if (glowStrength > 0) {
+          blend(col, 52, 152, 255, glowStrength * bgAlpha)
+        }
+
+        const rimAlpha = clamp01(1 - Math.abs(bd + 0.55) / 0.9) * bgAlpha
+        if (rimAlpha > 0) {
+          blend(col, 255, 255, 255, rimAlpha * (0.24 - normY * 0.15))
+        }
       }
-      const t = (x + y) / (2 * (size - 1))
-      let r = lerp(0x5b, 0x9a, t)
-      let g = lerp(0x6e, 0x6b, t)
-      let b = lerp(0xf5, 0xff, t)
-      const isT = (y >= barTop && y < barTop + barH && x >= barLeft && x < barRight)
-        || (x >= stemL && x < stemR && y >= barTop && y < stemBottom)
-      if (isT) { r = 0xff; g = 0xff; b = 0xff }
-      pixels[i] = r; pixels[i + 1] = g; pixels[i + 2] = b; pixels[i + 3] = 0xff
+
+      // 2) 铂白 230° 主切环
+      const orbit = distToArc(x, y, cx, cy, ringR, orbitStart, orbitEnd)
+      const orbitAlpha = clamp01(arcWidth * 0.5 + 0.5 - orbit.d)
+      if (orbitAlpha > 0) {
+        const p = orbit.progress
+        blend(col, 255 - p * 42, 255 - p * 36, 255 - p * 26, orbitAlpha)
+      }
+
+      // 3) 晴蓝 58° 焦点弧段（#86CEFF → #066BE0）
+      const focus = distToArc(x, y, cx, cy, ringR, focusStart, focusEnd)
+      const focusAlpha = clamp01(arcWidth * 0.5 + 0.5 - focus.d)
+      if (focusAlpha > 0) {
+        const p = focus.progress
+        blend(col, 134 - p * 128, 206 - p * 99, 255 - p * 31, focusAlpha)
+      }
+
+      // 4) 专注态右上角 Apple Green 状态点 + 深色镂空边
+      if (active) {
+        const dd = Math.hypot(x - dotCx, y - dotCy)
+        const haloAlpha = clamp01(dotHaloR + 0.5 - dd)
+        if (haloAlpha > 0) blend(col, 20, 21, 25, haloAlpha)
+        const dotAlpha = clamp01(dotR + 0.5 - dd)
+        if (dotAlpha > 0) blend(col, 0x34, 0xc7, 0x59, dotAlpha)
+      }
+
+      const i = (y * size + x) * 4
+      pixels[i] = Math.round(clamp01(col[0] / 255) * 255)
+      pixels[i + 1] = Math.round(clamp01(col[1] / 255) * 255)
+      pixels[i + 2] = Math.round(clamp01(col[2] / 255) * 255)
+      pixels[i + 3] = Math.round(clamp01(col[3]) * 255)
     }
   }
 
-  // 每行前加 filter byte 0，再整体 zlib 压缩
   const stride = size * 4
   const raw = Buffer.alloc((stride + 1) * size)
   for (let y = 0; y < size; y++) {
@@ -87,11 +170,11 @@ export function makeTrayIconDataURL(size = 32): string {
   const ihdr = Buffer.alloc(13)
   ihdr.writeUInt32BE(size, 0)
   ihdr.writeUInt32BE(size, 4)
-  ihdr[8] = 8  // bit depth
-  ihdr[9] = 6  // color type: RGBA
-  ihdr[10] = 0 // compression
-  ihdr[11] = 0 // filter
-  ihdr[12] = 0 // interlace
+  ihdr[8] = 8
+  ihdr[9] = 6
+  ihdr[10] = 0
+  ihdr[11] = 0
+  ihdr[12] = 0
 
   const png = Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

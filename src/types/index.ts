@@ -1,21 +1,48 @@
 export type Priority = 'low' | 'medium' | 'high'
 export type TaskStatus = 'todo' | 'doing' | 'done'
 export type Recurrence = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly'
+export type TimeCategory = 'focus' | 'meeting' | 'admin' | 'learning' | 'other'
+export type TimeSource = 'focus' | 'manual' | 'auto'
+export type FocusStatus = 'running' | 'completed' | 'aborted'
+export type FocusMode = 'countdown' | 'stopwatch'
+export type EventType = 'meeting' | 'task' | 'personal' | 'break'
+export type ThemeMode = 'dark' | 'light'
+export type AccentPreset = 'indigo' | 'mist' | 'cyan' | 'emerald' | 'amber'
+export type AnalyticsTab = 'overview' | 'insights' | 'weekly' | 'client'
+
+export type ViewRoute =
+  | { type: 'focus' }
+  | { type: 'schedule' }
+  | { type: 'todo' }
+  | { type: 'analytics'; tab?: AnalyticsTab; clientProjectId?: number | 'all' }
+  | { type: 'settings'; section?: SettingsSection }
+  | { type: 'project'; id: number }
+
+export type SettingsSection =
+  | 'appearance'
+  | 'focus'
+  | 'tracking'
+  | 'smart'
+  | 'obsidian'
+  | 'shortcuts'
+  | 'data'
+  | 'about'
 
 export interface Subtask {
   id: string
   title: string
   done: boolean
 }
-export type TimeCategory = 'focus' | 'meeting' | 'admin' | 'learning' | 'other'
-export type TimeSource = 'focus' | 'manual' | 'auto'
-export type FocusStatus = 'running' | 'completed' | 'aborted'
 
 export interface Project {
   id?: number
   name: string
   color: string
   createdAt: number
+  description?: string
+  /** 可选小时费率，用于客户工时报告自动核算预计费用 */
+  hourlyRate?: number
+  archived?: boolean
 }
 
 export interface Task {
@@ -30,11 +57,8 @@ export interface Task {
   note?: string
   createdAt: number
   completedAt?: number
-  /** 子任务（旧数据无此字段） */
   subtasks?: Subtask[]
-  /** 重复规则（旧数据无此字段） */
   recurrence?: Recurrence
-  /** 同一重复序列的标识，便于后续按序列筛选（旧数据无此字段） */
   seriesId?: string
 }
 
@@ -49,9 +73,7 @@ export interface TimeEntry {
   source: TimeSource
   note?: string
   createdAt: number
-  /** 自动追踪记录的来源进程名（可选，旧数据无此字段） */
   sourceApp?: string
-  /** 自动追踪记录的来源窗口标题（可选，旧数据无此字段） */
   sourceTitle?: string
 }
 
@@ -63,9 +85,10 @@ export interface FocusSession {
   endAt?: number
   pauseCount: number
   status: FocusStatus
+  mode?: FocusMode
+  note?: string
+  distractionCount?: number
 }
-
-export type EventType = 'meeting' | 'task' | 'personal' | 'break'
 
 export interface CalendarEvent {
   id?: number
@@ -75,6 +98,7 @@ export interface CalendarEvent {
   type: EventType
   color?: string
   taskId?: number
+  projectId?: number
   note?: string
 }
 
@@ -83,39 +107,151 @@ export interface Setting {
   value: unknown
 }
 
-export interface FocusDurations {
-  presets: number[]
-  breakReminderMin: number
-}
-
-/** 自动追踪：把活动窗口归类到时间类别的一条关键词规则 */
 export interface ClassifyRule {
   id: string
-  /** 匹配关键词（小写包含匹配） */
   keyword: string
-  /** 命中后归入的类别 */
   category: TimeCategory
   enabled: boolean
-  /** 匹配范围：app=仅进程名 / title=仅窗口标题 / both=两者（默认 both） */
   scope?: 'app' | 'title' | 'both'
-  /** 是否来自本地学习建议（仅用于界面标识，不影响匹配逻辑） */
   learned?: boolean
 }
+
+export interface BlockRule {
+  keyword: string
+  scope: 'app' | 'title' | 'both'
+  enabled: boolean
+}
+
+export interface ObsidianConfig {
+  enabled: boolean
+  folder: string
+  writeTime: string
+  template: string
+}
+
+export type GlassIntensity = 'standard' | 'high'
+
+export type FloatingWidgetStyle = 'timer' | 'work-hours' | 'expanded' | 'minimal'
+
+export interface FloatingUpcomingEvent {
+  id: number
+  title: string
+  startAt: number
+  minsUntil: number
+  isLive: boolean
+  color: string
+  taskId?: number
+}
+
+export interface FloatingStatePayload {
+  active: boolean
+  paused: boolean
+  mode: 'focus' | 'break' | 'idle'
+  label: string
+  timeText: string
+  progress: number
+  theme: ThemeMode
+  accent: AccentPreset
+  defaultMin: number
+  projectName?: string
+  projectColor?: string
+  todayFocusSec: number
+  dailyFocusGoalMin: number
+  todayGoalPct: number
+  todaySessions: number
+  overdueBreak: boolean
+  upcomingEvent?: FloatingUpcomingEvent | null
+  presets: number[]
+  widgetStyle: FloatingWidgetStyle
+  autoHideOnHover: boolean
+  ambientOn: boolean
+  ambientSceneLabel: string
+}
+
+export type FloatingCommand =
+  | { type: 'start'; plannedMin?: number; taskId?: number }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'extend'; minutes: number }
+  | { type: 'finish' }
+  | { type: 'skip-break' }
+  | { type: 'show-main' }
+  | { type: 'close-floating' }
+  | { type: 'set-style'; style: FloatingWidgetStyle }
+  | { type: 'set-auto-hide'; enabled: boolean }
+  | { type: 'toggle-ambient' }
+
+export interface AppSettings {
+  theme: ThemeMode
+  accent: AccentPreset
+  enableParticles: boolean
+  glassIntensity: GlassIntensity
+  floatingWidgetStyle: FloatingWidgetStyle
+  floatingAutoHide: boolean
+  focusPresets: number[]
+  shortBreakMin: number
+  longBreakMin: number
+  longBreakEvery: number
+  breakReminderMin: number
+  dailyFocusGoalMin: number
+  autoCompleteTaskOnFocus: boolean
+  playCompletionSound: boolean
+  autoStartBreak: boolean
+  autoPlayAmbientOnFocus: boolean
+  focusGuardEnabled: boolean
+  focusGuardIntervalSec: number
+  focusGuardRules: BlockRule[]
+  autoEnabled: boolean
+  autoIntervalSec: number
+  autoMinSec: number
+  /** 无操作自动暂停自动追踪的阈值（秒），0 表示关闭 */
+  autoIdlePauseSec: number
+  autoRules: ClassifyRule[]
+  obsidianConfig: ObsidianConfig
+  currencySymbol: string
+}
+
+export interface TrayStatePayload {
+  active: boolean
+  paused: boolean
+  mode: 'focus' | 'break' | 'idle'
+  label: string
+  timeText: string
+  defaultMin: number
+}
+
+export type SystemPowerEvent = 'suspend' | 'resume' | 'lock-screen' | 'unlock-screen'
 
 declare global {
   interface Window {
     electronAPI?: {
+      platform?: string
       openExternal: (url: string) => Promise<void>
       notify: (title: string, body: string) => Promise<void>
       getVersion: () => Promise<string>
       isDev: () => Promise<boolean>
       activeWindowTitle: () => Promise<string>
       activeWindowInfo: () => Promise<string>
-      /** Obsidian 每日日志 */
+      setMiniMode: (enabled: boolean) => Promise<boolean>
+      toggleFloatingWindow: (show?: boolean) => Promise<boolean>
+      syncFloatingState: (payload: FloatingStatePayload) => void
+      getFloatingState: () => Promise<FloatingStatePayload | null>
+      sendFloatingCommand: (cmd: FloatingCommand) => void
+      onFloatingState: (handler: (payload: FloatingStatePayload) => void) => () => void
+      setFloatingIgnoreMouse: (ignore: boolean) => void
+      resizeFloatingWindow: (width: number, height: number) => Promise<'left' | 'right'>
+      onFloatingToggleMenu: (handler: () => void) => () => void
+      startFloatingDrag: () => void
+      moveFloatingDrag: (dx: number, dy: number) => void
+      endFloatingDrag: () => void
+      onFloatingAction: (handler: (cmd: FloatingCommand) => void) => () => void
+      syncWindowTheme: (theme: 'dark' | 'light') => void
+      syncTrayState: (payload: TrayStatePayload) => void
       pickFolder: () => Promise<string | null>
       writeDailyNote: (baseDir: string, fileName: string, content: string) => Promise<string>
       checkFolder: (folder: string) => Promise<{ ok: boolean; reason: string }>
       onAppAction: (handler: (action: string) => void) => () => void
+      onPowerEvent: (handler: (event: SystemPowerEvent) => void) => () => void
       quitReady: () => void
     }
   }

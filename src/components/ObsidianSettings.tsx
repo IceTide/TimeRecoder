@@ -1,141 +1,190 @@
-import { useEffect, useRef, useState } from 'react'
-import { BookOpen, FolderOpen, Clock3, Sparkles, RefreshCw, Save } from 'lucide-react'
-import {
-  DEFAULT_OBSIDIAN_CONFIG, useObsidianLog, type ObsidianConfig,
-} from '../hooks/useObsidianLog'
-import { DEFAULT_LOG_TEMPLATE, LOG_PLACEHOLDERS, isValidWriteTime } from '../utils/obsidianLog'
+import { useEffect, useMemo, useState } from 'react'
+import { BookOpen, Eye, EyeOff, FolderOpen, RefreshCw, Save, Tag } from 'lucide-react'
+import { DEFAULT_LOG_TEMPLATE, LOG_PLACEHOLDERS, isValidWriteTime, renderDailyLog } from '../domain/obsidianLog'
+import { useObsidianLog } from '../hooks/useObsidianLog'
+import { useStore } from '../store/useStore'
+import { showToast } from '../store/useToastStore'
+import type { ObsidianConfig } from '../types'
 
-interface Props {
-  onToast: (msg: string) => void
-}
+export default function ObsidianSettings() {
+  const obsidianConfig = useStore((s) => s.settings.obsidianConfig)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const entries = useStore((s) => s.entries)
+  const tasks = useStore((s) => s.tasks)
+  const sessions = useStore((s) => s.sessions)
+  const { writeNow } = useObsidianLog()
 
-/** Obsidian 每日日志设置卡片 */
-export default function ObsidianSettings({ onToast }: Props) {
-  const { loadConfig, saveConfig, writeNow } = useObsidianLog()
-  const [config, setConfig] = useState<ObsidianConfig>({ ...DEFAULT_OBSIDIAN_CONFIG })
-  const configRef = useRef<ObsidianConfig>({ ...DEFAULT_OBSIDIAN_CONFIG })
+  const [draft, setDraft] = useState<ObsidianConfig>(obsidianConfig)
   const [folderOk, setFolderOk] = useState<{ ok: boolean; reason: string } | null>(null)
   const [writing, setWriting] = useState(false)
+  const [showPreview, setShowPreview] = useState(false)
+
+  useEffect(() => {
+    setDraft(obsidianConfig)
+  }, [obsidianConfig])
 
   useEffect(() => {
     let alive = true
-    loadConfig().then((c) => {
-      if (alive) { setConfig(c); configRef.current = c }
+    if (!draft.folder) { setFolderOk(null); return }
+    window.electronAPI?.checkFolder?.(draft.folder).then((r) => {
+      if (alive) setFolderOk(r)
     })
     return () => { alive = false }
-  }, [loadConfig])
+  }, [draft.folder])
 
-  // 配置变化时检查文件夹可写状态
-  useEffect(() => {
-    let alive = true
-    if (!config.folder) { setFolderOk(null); return }
-    window.electronAPI?.checkFolder?.(config.folder).then((r) => { if (alive) setFolderOk(r) })
-    return () => { alive = false }
-  }, [config.folder])
-
-  const patch = (c: Partial<ObsidianConfig>) => {
-    const next = { ...configRef.current, ...c }
-    configRef.current = next
-    setConfig(next)
-  }
+  const previewMarkdown = useMemo(() => {
+    const start = new Date(); start.setHours(0, 0, 0, 0)
+    const end = new Date(); end.setHours(23, 59, 59, 999)
+    const dayEntries = entries.filter((e) => e.startAt >= start.getTime() && e.startAt <= end.getTime())
+    const doneSessions = sessions.filter((s) => s.status === 'completed' && s.endAt && s.endAt >= start.getTime() && s.endAt <= end.getTime()).length
+    return renderDailyLog({ dayEntries, sessions: doneSessions, tasks, template: draft.template })
+  }, [entries, sessions, tasks, draft.template])
 
   const persist = async (next: ObsidianConfig) => {
     if (!isValidWriteTime(next.writeTime)) {
-      onToast('写入时间格式应为 HH:mm（如 21:00）')
+      showToast('写入时间格式应为 HH:mm（例如 21:00）', { variant: 'warning' })
       return
     }
-    await saveConfig(next)
-    onToast('Obsidian 日志设置已保存')
+    await updateSettings({ obsidianConfig: next })
+    showToast('Obsidian 日志设置已保存', { variant: 'success' })
   }
 
   const pickFolder = async () => {
     const folder = await window.electronAPI?.pickFolder?.()
-    if (folder) patch({ folder })
+    if (folder) setDraft((prev) => ({ ...prev, folder }))
   }
 
   const handleWriteNow = async () => {
     if (writing) return
     setWriting(true)
     try {
-      const result = await writeNow()
-      onToast(result.message)
+      const res = await writeNow(draft)
+      showToast(res.message, { variant: res.ok ? 'success' : 'warning' })
     } finally {
       setWriting(false)
     }
   }
 
   return (
-    <div className="card card-pad obsidian-card" style={{ marginBottom: 20 }}>
-      <div className="obsidian-head">
-        <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <BookOpen size={16} style={{ color: 'var(--accent)' }} /> Obsidian 每日日志
+    <div className="card card-pad">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div>
+          <div className="card-title">
+            <BookOpen size={16} style={{ color: 'var(--accent)' }} />
+            Obsidian 每日日志
+          </div>
+          <div className="card-sub">每天自动将当天时间投入写入指定 Vault 文件夹的 YYYY-MM-DD.md</div>
         </div>
-        <button className={`switch ${config.enabled ? 'on' : ''}`}
-          aria-label="Obsidian 日志开关"
+        <button
+          className={`switch ${draft.enabled ? 'on' : ''}`}
+          aria-label="Obsidian 每日日志开关"
           onClick={() => {
-            const next = { ...configRef.current, enabled: !configRef.current.enabled }
-            configRef.current = next
-            setConfig(next)
+            const next = { ...draft, enabled: !draft.enabled }
+            setDraft(next)
             void persist(next)
-          }}>
+          }}
+        >
           <span className="switch-knob" />
         </button>
       </div>
-      <div className="card-sub" style={{ marginBottom: 18 }}>
-        每天自动把当天的时间记录写入 Obsidian Vault 的指定文件夹，生成一篇 Daily Note
-      </div>
 
-      <div className="field" style={{ marginBottom: 16 }}>
-        <label>日志文件夹</label>
-        <div className="obsidian-folder">
-          <input className="input" value={config.folder} placeholder="点击右侧按钮选择 Vault 中的文件夹"
-            readOnly />
-          <button className="btn ghost" onClick={() => void pickFolder()} title="选择文件夹">
-            <FolderOpen size={15} />
-          </button>
-        </div>
-        {folderOk && (
-          <span className={`obsidian-folder-status ${folderOk.ok ? 'ok' : 'bad'}`}>
-            {folderOk.ok ? '✓ 文件夹可写' : `✗ ${folderOk.reason}`}
-          </span>
-        )}
-      </div>
-
-      <div className="obsidian-row">
-        <div className="field" style={{ flex: 1 }}>
-          <label>每日写入时间</label>
-          <div className="obsidian-time">
-            <Clock3 size={14} />
-            <input className="input" type="time" value={config.writeTime}
-              onChange={(e) => patch({ writeTime: e.target.value })} />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 18 }}>
+        <div className="field">
+          <label>日志文件夹</label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input className="input" value={draft.folder} readOnly placeholder="点击右侧按钮选择 Obsidian Vault 中的目录" />
+            <button className="btn ghost" onClick={() => void pickFolder()} title="选择文件夹">
+              <FolderOpen size={15} />选择
+            </button>
           </div>
-          <span className="obsidian-hint">到点后当天首次运行自动写入一次，重复打开不会覆盖</span>
+          {folderOk && (
+            <span className="field-hint" style={{ color: folderOk.ok ? 'var(--green)' : 'var(--red)' }}>
+              {folderOk.ok ? '✓ 文件夹可写' : `✗ ${folderOk.reason}`}
+            </span>
+          )}
         </div>
-        <div className="field" style={{ flex: '0 0 auto' }}>
-          <label>&nbsp;</label>
-          <button className="btn" disabled={writing} onClick={() => void handleWriteNow()}>
-            <RefreshCw size={14} className={writing ? 'spin' : ''} style={{ marginRight: 6 }} />
-            {writing ? '写入中…' : '立即生成'}
+
+        <div className="field">
+          <label htmlFor="obsidian-write-time">每日写入时间</label>
+          <div className="inline-control-row">
+            <input
+              id="obsidian-write-time"
+              className="input tabular"
+              type="time"
+              style={{ width: 152 }}
+              value={draft.writeTime}
+              onChange={(e) => setDraft((prev) => ({ ...prev, writeTime: e.target.value }))}
+            />
+            <button className="btn ghost" disabled={writing} onClick={() => void handleWriteNow()}>
+              <RefreshCw size={14} className={writing ? 'spin' : ''} />
+              {writing ? '写入中…' : '立即生成今日日志'}
+            </button>
+          </div>
+          <span className="field-hint">到点后当天首次运行自动写入一次，不会重复覆盖</span>
+        </div>
+
+        <div className="field">
+          <label>
+            <span>日志模板（Markdown）</span>
+            <button className="chip" onClick={() => setShowPreview((v) => !v)}>
+              {showPreview ? <EyeOff size={12} /> : <Eye size={12} />}
+              {showPreview ? '隐藏预览' : '预览效果'}
+            </button>
+          </label>
+          <textarea
+            className="textarea mono"
+            style={{ minHeight: 140, fontSize: 12.5 }}
+            value={draft.template || DEFAULT_LOG_TEMPLATE}
+            onChange={(e) => setDraft((prev) => ({ ...prev, template: e.target.value }))}
+          />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <span style={{ fontSize: 11.5, color: 'var(--text-faint)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <Tag size={12} /> 占位符：
+            </span>
+            {LOG_PLACEHOLDERS.map((p) => (
+              <button
+                key={p.key}
+                className="badge mono"
+                title={`点击插入：${p.desc}`}
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    template: `${prev.template || DEFAULT_LOG_TEMPLATE}${p.key}`,
+                  }))
+                }
+              >
+                {p.key}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {showPreview && (
+          <div
+            className="mono"
+            style={{
+              background: 'var(--bg-deep)',
+              border: '1px solid var(--border-soft)',
+              borderRadius: 10,
+              padding: 14,
+              fontSize: 12,
+              lineHeight: 1.6,
+              whiteSpace: 'pre-wrap',
+              color: 'var(--text-sub)',
+              maxHeight: 260,
+              overflowY: 'auto',
+            }}
+          >
+            {previewMarkdown}
+          </div>
+        )}
+
+        <div>
+          <button className="btn" onClick={() => void persist(draft)}>
+            <Save size={14} />保存 Obsidian 设置
           </button>
         </div>
       </div>
-
-      <div className="field" style={{ marginTop: 16 }}>
-        <label>日志模板（可自定义）</label>
-        <textarea className="textarea obsidian-template" value={config.template || DEFAULT_LOG_TEMPLATE}
-          placeholder={DEFAULT_LOG_TEMPLATE}
-          onChange={(e) => patch({ template: e.target.value })} />
-        <div className="obsidian-placeholders">
-          <span><Sparkles size={12} /> 可用占位符：</span>
-          {LOG_PLACEHOLDERS.map((p) => (
-            <code key={p.key} title={p.desc}>{p.key}</code>
-          ))}
-        </div>
-      </div>
-
-      <button className="btn" style={{ marginTop: 14 }} onClick={() => void persist(configRef.current)}>
-        <Save size={14} style={{ marginRight: 6 }} />保存 Obsidian 设置
-      </button>
     </div>
   )
 }

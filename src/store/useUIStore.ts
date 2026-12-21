@@ -1,0 +1,92 @@
+import { create } from 'zustand'
+import type { AnalyticsTab, SettingsSection, ViewRoute } from '../types'
+import { SIDEBAR_COLLAPSED_KEY_SAFE } from './uiPrefs'
+
+interface UIState {
+  route: ViewRoute
+  commandPaletteOpen: boolean
+  shortcutsOpen: boolean
+  miniMode: boolean
+  floatingPreviewOpen: boolean
+  sidebarCollapsed: boolean
+  editingProjectId: number | 'new' | null
+  navigate: (route: ViewRoute) => void
+  setAnalyticsTab: (tab: AnalyticsTab, clientProjectId?: number | 'all') => void
+  setSettingsSection: (section: SettingsSection) => void
+  setCommandPaletteOpen: (open: boolean) => void
+  setShortcutsOpen: (open: boolean) => void
+  setMiniMode: (enabled: boolean) => void
+  setFloatingPreviewOpen: (open: boolean) => void
+  toggleFloating: () => Promise<void>
+  toggleMiniMode: () => Promise<void>
+  toggleSidebar: () => void
+  openProjectModal: (target: number | 'new') => void
+  closeProjectModal: () => void
+}
+
+function readInitialCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY_SAFE) === '1'
+  } catch {
+    return false
+  }
+}
+
+export const useUIStore = create<UIState>((set, get) => ({
+  route: { type: 'focus' },
+  commandPaletteOpen: false,
+  shortcutsOpen: false,
+  miniMode: false,
+  floatingPreviewOpen: false,
+  sidebarCollapsed: readInitialCollapsed(),
+  editingProjectId: null,
+
+  navigate: (route) => set({ route }),
+
+  setAnalyticsTab: (tab, clientProjectId) =>
+    set({
+      route: {
+        type: 'analytics',
+        tab,
+        clientProjectId: clientProjectId ?? (get().route.type === 'analytics' ? (get().route as Extract<ViewRoute, { type: 'analytics' }>).clientProjectId : 'all'),
+      },
+    }),
+
+  setSettingsSection: (section) => set({ route: { type: 'settings', section } }),
+
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
+  setMiniMode: (enabled) => set({ miniMode: enabled }),
+  setFloatingPreviewOpen: (open) => set({ floatingPreviewOpen: open }),
+  toggleFloating: async () => {
+    const api = window.electronAPI
+    if (api?.toggleFloatingWindow) {
+      await api.toggleFloatingWindow()
+      return
+    }
+    set((s) => ({ floatingPreviewOpen: !s.floatingPreviewOpen }))
+  },
+
+  toggleMiniMode: async () => {
+    const next = !get().miniMode
+    try {
+      const actual = await window.electronAPI?.setMiniMode?.(next)
+      set({ miniMode: typeof actual === 'boolean' ? actual : next })
+    } catch {
+      set({ miniMode: next })
+    }
+  },
+
+  toggleSidebar: () => {
+    const next = !get().sidebarCollapsed
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY_SAFE, next ? '1' : '0')
+    } catch {
+      // ignore
+    }
+    set({ sidebarCollapsed: next })
+  },
+
+  openProjectModal: (target) => set({ editingProjectId: target }),
+  closeProjectModal: () => set({ editingProjectId: null }),
+}))

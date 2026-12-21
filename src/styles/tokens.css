@@ -1,0 +1,300 @@
+/* ==========================================================================
+   TimeRecoder · Sandblasted Frosted Glass & Calm Mineral Design Tokens
+   Monochrome Frost Grain · True Neutral Surfaces · Matte Ink Controls
+   ========================================================================== */
+
+:root {
+  --frost-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 140 140' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)' opacity='0.064'/%3E%3C/svg%3E");
+}
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #141416;
+  --bg-deep: rgba(20, 20, 22, 0.84);
+  --chrome: linear-gradient(0deg, rgba(28, 28, 32, 0.60), rgba(28, 28, 32, 0.60));
+  --topbar-bg: rgba(24, 24, 26, 0.72);
+  --inset: rgba(255, 255, 255, 0.055);
+
+  /* 均匀细砂烟熏石墨毛玻璃表面 */
+  --glass-bg: linear-gradient(0deg, rgba(28, 28, 32, 0.58), rgba(28, 28, 32, 0.58));
+  --glass-hero-bg: linear-gradient(0deg, rgba(31, 31, 35, 0.62), rgba(31, 31, 35, 0.62));
+  --glass-bg-strong: rgba(26, 26, 30, 0.82);
+  --glass-pill: rgba(32, 32, 36, 0.64);
+  --surface-1: #1C1C1E;
+  --surface-2: rgba(255, 255, 255, 0.055);
+  --surface-3: rgba(255, 255, 255, 0.095);
+  --surface-hover: rgba(255, 255, 255, 0.08);
+
+  /* 高扩散低饱和磨砂模糊 */
+  --glass-blur: blur(52px) saturate(108%) brightness(0.96);
+  --glass-blur-sm: blur(26px) saturate(106%);
+
+  /* 克制哑光边框 */
+  --glass-edge: rgba(255, 255, 255, 0.12);
+  --border: rgba(255, 255, 255, 0.095);
+  --border-soft: rgba(255, 255, 255, 0.068);
+  --border-strong: rgba(255, 255, 255, 0.145);
+  --border-spot: rgba(255, 255, 255, 0.20);
+
+  /* 微量暖香槟金点缀 */
+  --gold: #C2A478;
+  --gold-soft: rgba(194, 164, 120, 0.13);
+
+  --text-strong: #F5F5F7;
+  --text: #E5E5EA;
+  --text-sub: #A1A1A6;
+  --text-faint: #7C7C82;
+  --text-mute: #525257;
+
+  /* 低饱和度矿物语义与分类色 */
+  --signal: #CC7A68;
+  --green: #58A873;
+  --green-soft: rgba(88, 168, 115, 0.13);
+  --amber: #C99652;
+  --amber-soft: rgba(201, 150, 82, 0.13);
+  --red: #D46A62;
+  --red-soft: rgba(212, 106, 98, 0.13);
+  --blue: #6B9ACA;
+  --blue-soft: rgba(107, 154, 202, 0.13);
+
+  --cat-focus: #6B9ACA;
+  --cat-meeting: #68A2B0;
+  --cat-admin: #8A8A90;
+  --cat-learning: #58A873;
+  --cat-other: #C99652;
+
+  --card-highlight: inset 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+  --btn-highlight: inset 0 0 0 0 transparent;
+  --btn-primary-bg: #ECECEF;
+  --btn-primary-hover: #FFFFFF;
+  --btn-primary-text: #141416;
+  --btn-primary-ring: rgba(255, 255, 255, 0.12);
+  --btn-primary-shadow: 0 1px 3px rgba(0, 0, 0, 0.34);
+
+  --shadow-xs: 0 1px 3px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 0 0 1px rgba(0, 0, 0, 0.38), 0 12px 30px -10px rgba(0, 0, 0, 0.50), 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-md: 0 0 0 1px rgba(0, 0, 0, 0.44), 0 18px 42px -12px rgba(0, 0, 0, 0.58), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 0 0 1px rgba(0, 0, 0, 0.50), 0 26px 58px -14px rgba(0, 0, 0, 0.68), 0 4px 12px rgba(0, 0, 0, 0.38);
+
+  --sheen-color: rgba(255, 255, 255, 0.025);
+  --overlay-bg: rgba(0, 0, 0, 0.52);
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23A1A1A6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  --frost-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 140 140' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)' opacity='0.052'/%3E%3C/svg%3E");
+
+  --bg: #F2F2F5;
+  --bg-deep: rgba(255, 255, 255, 0.80);
+  --chrome: linear-gradient(0deg, rgba(248, 248, 250, 0.62), rgba(248, 248, 250, 0.62));
+  --topbar-bg: rgba(255, 255, 255, 0.72);
+  --inset: rgba(0, 0, 0, 0.042);
+
+  /* 均匀细砂柔白毛玻璃 + 炭黑墨色排版 */
+  --glass-bg: linear-gradient(0deg, rgba(250, 250, 252, 0.60), rgba(250, 250, 252, 0.60));
+  --glass-hero-bg: linear-gradient(0deg, rgba(252, 252, 254, 0.64), rgba(252, 252, 254, 0.64));
+  --glass-bg-strong: rgba(248, 248, 250, 0.82);
+  --glass-pill: rgba(250, 250, 252, 0.64);
+  --surface-1: #FFFFFF;
+  --surface-2: rgba(0, 0, 0, 0.036);
+  --surface-3: rgba(0, 0, 0, 0.068);
+  --surface-hover: rgba(0, 0, 0, 0.05);
+
+  --glass-blur: blur(52px) saturate(106%) brightness(1.02);
+  --glass-blur-sm: blur(26px) saturate(104%);
+
+  --glass-edge: rgba(255, 255, 255, 0.58);
+  --border: rgba(255, 255, 255, 0.56);
+  --border-soft: rgba(0, 0, 0, 0.068);
+  --border-strong: rgba(0, 0, 0, 0.125);
+  --border-spot: rgba(0, 0, 0, 0.12);
+
+  /* 微量暖铜金点缀 */
+  --gold: #9A7846;
+  --gold-soft: rgba(154, 120, 70, 0.10);
+
+  --text-strong: #1D1D1F;
+  --text: #2C2C2E;
+  --text-sub: #636366;
+  --text-faint: #86868B;
+  --text-mute: #AEAEB2;
+
+  /* 低饱和度矿物语义与分类色 */
+  --signal: #BA6554;
+  --green: #3A7D54;
+  --green-soft: rgba(58, 125, 84, 0.09);
+  --amber: #A67534;
+  --amber-soft: rgba(166, 117, 52, 0.095);
+  --red: #BA4A42;
+  --red-soft: rgba(186, 74, 66, 0.09);
+  --blue: #3F6FA2;
+  --blue-soft: rgba(63, 111, 162, 0.09);
+
+  --cat-focus: #3F6FA2;
+  --cat-meeting: #4A8796;
+  --cat-admin: #808086;
+  --cat-learning: #3A7D54;
+  --cat-other: #A67534;
+
+  --card-highlight: inset 0 0 0 0.5px rgba(255, 255, 255, 0.48);
+  --btn-highlight: inset 0 0 0 0 transparent;
+  --btn-primary-bg: #1F2024;
+  --btn-primary-hover: #32343A;
+  --btn-primary-text: #FFFFFF;
+  --btn-primary-ring: rgba(0, 0, 0, 0.14);
+  --btn-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
+
+  --shadow-xs: 0 0 0 0.5px rgba(0, 0, 0, 0.065), 0 1px 2px rgba(0, 0, 0, 0.035);
+  --shadow-sm: 0 0 0 0.5px rgba(0, 0, 0, 0.065), 0 10px 26px -10px rgba(0, 0, 0, 0.075);
+  --shadow-md: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 16px 36px -12px rgba(0, 0, 0, 0.10);
+  --shadow-lg: 0 0 0 0.5px rgba(0, 0, 0, 0.095), 0 24px 48px -14px rgba(0, 0, 0, 0.13);
+
+  --sheen-color: rgba(255, 255, 255, 0.14);
+  --overlay-bg: rgba(0, 0, 0, 0.22);
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23636366' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+/* 模糊强度切换 */
+[data-glass='standard'] {
+  --glass-blur: blur(28px) saturate(104%);
+  --glass-blur-sm: blur(14px) saturate(102%);
+}
+
+/* 5 套克制低饱和矿物强调色（31–48% 饱和度，保留浅空淡蓝） */
+:root,
+[data-accent='indigo'] {
+  --accent: #74A1CE;
+  --accent-2: #9CC0E3;
+  --accent-deep: #4A74A3;
+  --accent-hover: #5884B3;
+  --accent-soft: rgba(116, 161, 206, 0.13);
+  --accent-line: rgba(116, 161, 206, 0.26);
+  --accent-contrast: #FFFFFF;
+}
+[data-theme='light'][data-accent='indigo'] {
+  --accent: #3F6FA2;
+  --accent-2: #6B94BF;
+  --accent-deep: #325B88;
+  --accent-hover: #376494;
+  --accent-soft: rgba(63, 111, 162, 0.09);
+  --accent-line: rgba(63, 111, 162, 0.22);
+  --accent-contrast: #FFFFFF;
+}
+
+[data-accent='mist'] {
+  --accent: #8FB2D4;
+  --accent-2: #B3CEE8;
+  --accent-deep: #5B7FA3;
+  --accent-hover: #6A8FB3;
+  --accent-soft: rgba(143, 178, 212, 0.13);
+  --accent-line: rgba(143, 178, 212, 0.26);
+  --accent-contrast: #FFFFFF;
+}
+[data-theme='light'][data-accent='mist'] {
+  --accent: #5C83A8;
+  --accent-2: #87A9CA;
+  --accent-deep: #496D8F;
+  --accent-hover: #52789B;
+  --accent-soft: rgba(92, 131, 168, 0.09);
+  --accent-line: rgba(92, 131, 168, 0.22);
+  --accent-contrast: #FFFFFF;
+}
+
+[data-accent='cyan'] {
+  --accent: #6FAAB8;
+  --accent-2: #99C7D1;
+  --accent-deep: #447B88;
+  --accent-hover: #508997;
+  --accent-soft: rgba(111, 170, 184, 0.13);
+  --accent-line: rgba(111, 170, 184, 0.26);
+  --accent-contrast: #FFFFFF;
+}
+[data-theme='light'][data-accent='cyan'] {
+  --accent: #3D7D8C;
+  --accent-2: #6BA3B0;
+  --accent-deep: #306470;
+  --accent-hover: #36707E;
+  --accent-soft: rgba(61, 125, 140, 0.09);
+  --accent-line: rgba(61, 125, 140, 0.22);
+  --accent-contrast: #FFFFFF;
+}
+
+[data-accent='emerald'] {
+  --accent: #6EB08A;
+  --accent-2: #96CBAE;
+  --accent-deep: #457C5D;
+  --accent-hover: #528C6B;
+  --accent-soft: rgba(110, 176, 138, 0.13);
+  --accent-line: rgba(110, 176, 138, 0.26);
+  --accent-contrast: #FFFFFF;
+}
+[data-theme='light'][data-accent='emerald'] {
+  --accent: #3F7D5A;
+  --accent-2: #6AA382;
+  --accent-deep: #316447;
+  --accent-hover: #387050;
+  --accent-soft: rgba(63, 125, 90, 0.09);
+  --accent-line: rgba(63, 125, 90, 0.22);
+  --accent-contrast: #FFFFFF;
+}
+
+[data-accent='amber'] {
+  --accent: #C99D67;
+  --accent-2: #DFBD92;
+  --accent-deep: #946D3D;
+  --accent-hover: #A67C49;
+  --accent-soft: rgba(201, 157, 103, 0.13);
+  --accent-line: rgba(201, 157, 103, 0.26);
+  --accent-contrast: #FFFFFF;
+}
+[data-theme='light'][data-accent='amber'] {
+  --accent: #A1733E;
+  --accent-2: #C29968;
+  --accent-deep: #825B2E;
+  --accent-hover: #916736;
+  --accent-soft: rgba(161, 115, 62, 0.09);
+  --accent-line: rgba(161, 115, 62, 0.22);
+  --accent-contrast: #FFFFFF;
+}
+
+/* 连续可变字体栈（Segoe UI Variable + Noto Sans SC Variable + Cascadia Code）与字阶体系 */
+:root {
+  --font-sans: 'Segoe UI Variable Text', 'SF Pro Text', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'SF Pro Display', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif;
+  --font-num: 'Segoe UI Variable Display', 'SF Pro Display', 'Noto Sans SC', sans-serif;
+  --font-mono: 'Cascadia Code', 'Cascadia Mono', 'SF Mono', Consolas, monospace;
+
+  --fs-micro: 11.5px;
+  --fs-caption: 12.5px;
+  --fs-body: 13.5px;
+  --fs-card: 14.5px;
+  --fs-title: 20px;
+  --fs-metric: 28px;
+
+  --radius-xs: 6px;
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  --sidebar-w: 68px;
+  --sidebar-collapsed-w: 68px;
+  --topbar-h: 56px;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --z-ambient: 0;
+  --z-shell: 2;
+  --z-sticky: 20;
+  --z-dropdown: 60;
+  --z-floating: 75;
+  --z-drawer: 85;
+  --z-modal: 100;
+  --z-palette: 120;
+  --z-toast: 150;
+}

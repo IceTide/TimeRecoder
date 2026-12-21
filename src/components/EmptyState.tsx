@@ -4,15 +4,23 @@ interface Props {
   icon: LucideIcon
   title: string
   hint: string
+  actionLabel?: string
+  onAction?: () => void
 }
 
-/** 精致空状态：青色图标 + 标题 + 引导文案（带入场动画） */
-export default function EmptyState({ icon: Icon, title, hint }: Props) {
+export default function EmptyState({ icon: Icon, title, hint, actionLabel, onAction }: Props) {
   return (
     <div className="empty-state">
-      <div className="empty-state-icon"><Icon size={26} strokeWidth={1.6} /></div>
-      <div className="empty-state-title">{title}</div>
-      <div className="empty-state-hint">{hint}</div>
+      <div className="empty-icon">
+        <Icon size={20} strokeWidth={1.7} />
+      </div>
+      <div className="empty-title">{title}</div>
+      <div className="empty-hint">{hint}</div>
+      {actionLabel && onAction && (
+        <button className="btn subtle sm" style={{ marginTop: 4 }} onClick={onAction}>
+          {actionLabel}
+        </button>
+      )}
     </div>
   )
 }

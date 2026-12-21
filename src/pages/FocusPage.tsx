@@ -1,298 +1,849 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Play, Pause, Square, Timer, CheckCircle2, Coffee, ShieldAlert } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { format } from 'date-fns'
+import {
+  CalendarDays, CheckCircle2, Clock, Coffee, Layers, ListTodo, Pause,
+  PenLine, Play, Plus, Search, ShieldAlert, Square, X,
+} from 'lucide-react'
 import { useStore } from '../store/useStore'
-import { fmtClock, fmtDuration, fmtDate } from '../utils/time'
-import { getSetting } from '../db/database'
-import { useFocusGuard } from '../hooks/useFocusGuard'
+import { useUIStore } from '../store/useUIStore'
+import { showToast } from '../store/useToastStore'
 import { useTodayStart } from '../hooks/useTodayStart'
-import SoundscapeCard from '../components/SoundscapeCard'
+import { useFocusGuard } from '../hooks/useFocusGuard'
 import GroupedSelect from '../components/GroupedSelect'
-import { buildTaskOptionGroups, FREE_FOCUS_VALUE, type SelectOption } from '../utils/taskGroups'
+import SoundscapeCard from '../components/SoundscapeCard'
+import FocusDial from '../components/FocusDial'
+import { MiniRing, SplitDuration, StreakDots } from '../components/DataVisuals'
+import { buildTaskOptionGroups, FREE_FOCUS_VALUE } from '../domain/taskGroups'
+import { computeFocusStreaks, recentActiveDays } from '../domain/streak'
+import {
+  CATEGORY_COLOR, CATEGORY_LABEL, CATEGORY_LIST, fmtClock, fmtDate,
+  fmtDuration, fmtDurationShort, fmtTime,
+} from '../domain/time'
+import type { EventType, FocusMode } from '../types'
 
-interface Props {
-  onToast: (msg: string) => void
-  onGoSchedule: () => void
+const DEMO_DISMISS_KEY = 'tr_hide_demo_hint'
+
+const EVENT_COLOR: Record<EventType, string> = {
+  meeting: 'var(--cat-meeting)',
+  task: 'var(--accent)',
+  personal: 'var(--cat-learning)',
+  break: 'var(--amber)',
 }
 
-const DEFAULT_PRESETS = [25, 50, 90]
-const DEFAULT_DAILY_GOAL_MIN = 120
+function computeDialDiameter(): number {
+  if (typeof window === 'undefined') return 292
+  const w = window.innerWidth
+  const h = window.innerHeight
+  if (w >= 2100 && h >= 1100) return 368
+  if (w >= 1680 && h >= 940) return 332
+  if (w < 1280 || h < 740) return 256
+  return 292
+}
 
-export default function FocusPage({ onToast, onGoSchedule }: Props) {
-  const { tasks, projects, focus, startFocus, pauseFocus, resumeFocus, finishFocus, entries, sessions } = useStore()
-  const [preset, setPreset] = useState(25)
-  const [taskId, setTaskId] = useState<number | undefined>()
-  const [presets, setPresets] = useState(DEFAULT_PRESETS)
-  const [dailyGoalMin, setDailyGoalMin] = useState(DEFAULT_DAILY_GOAL_MIN)
+export default function FocusPage() {
+  const tasks = useStore((s) => s.tasks)
+  const projects = useStore((s) => s.projects)
+  const events = useStore((s) => s.events)
+  const entries = useStore((s) => s.entries)
+  const sessions = useStore((s) => s.sessions)
+  const focus = useStore((s) => s.focus)
+  const breakTimer = useStore((s) => s.breakTimer)
+  const completedBanner = useStore((s) => s.completedBanner)
+  const settings = useStore((s) => s.settings)
 
-  useEffect(() => {
-    getSetting<number[]>('focusPresets', DEFAULT_PRESETS).then(setPresets)
-    getSetting<number>('dailyFocusGoalMin', DEFAULT_DAILY_GOAL_MIN)
-      .then((v) => setDailyGoalMin(Math.min(1440, Math.max(10, Number(v) || DEFAULT_DAILY_GOAL_MIN))))
-  }, [])
-  useEffect(() => { if (presets.length && !presets.includes(preset)) setPreset(presets[0]) }, [presets, preset])
+  const startFocus = useStore((s) => s.startFocus)
+  const pauseFocus = useStore((s) => s.pauseFocus)
+  const resumeFocus = useStore((s) => s.resumeFocus)
+  const extendFocus = useStore((s) => s.extendFocus)
+  const setFocusNote = useStore((s) => s.setFocusNote)
+  const finishFocus = useStore((s) => s.finishFocus)
+  const startBreak = useStore((s) => s.startBreak)
+  const skipBreak = useStore((s) => s.skipBreak)
+  const completeTask = useStore((s) => s.completeTask)
+  const dismissCompletedBanner = useStore((s) => s.dismissCompletedBanner)
 
+  const navigate = useUIStore((s) => s.navigate)
+  const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen)
+  const seedDemoData = useStore((s) => s.seedDemoData)
   const todayStart = useTodayStart()
-  const todayFocusSec = entries.filter((e) => e.startAt >= todayStart && e.category === 'focus')
-    .reduce((s, e) => s + e.durationSec, 0)
-  const todaySessions = sessions.filter((s) => s.startAt >= todayStart && s.status === 'completed').length
+  const { lastHit } = useFocusGuard()
 
-  // 纯派生视图模型：不改 store、不改 Dexie schema
-  const optionGroups = useMemo(() => buildTaskOptionGroups(tasks, projects), [tasks, projects])
-  const selectedTask = tasks.find((t) => t.id === taskId)
-  const selectedProject = selectedTask?.projectId === undefined
-    ? undefined
-    : projects.find((p) => p.id === selectedTask.projectId)
-
-  // 今日专注目标：已累计 / 每日目标（目标来自设置，默认 120 分钟）
-  const todayFocusMin = Math.round(todayFocusSec / 60)
-  const goalSec = Math.max(1, dailyGoalMin) * 60
-  const goalProgress = Math.min(1, todayFocusSec / goalSec)
-  const goalPct = Math.round(goalProgress * 100)
-  const goalReached = todayFocusMin >= dailyGoalMin
-
-  // 计时派生公式保持原样：只替换展示 DOM，不动任何计时语义
-  const totalSec = focus ? focus.plannedMin * 60 : preset * 60
-  const remainSec = focus ? Math.max(0, totalSec - focus.elapsedSec) : totalSec
-  const progress = focus ? Math.min(1, focus.elapsedSec / totalSec) : 0
-  const reachedGoal = !!focus && focus.elapsedSec >= focus.plannedMin * 60
-  const statusText = !focus
-    ? '准备开始'
-    : reachedGoal
-      ? '目标已到'
-      : focus.segmentStartAt === null
-        ? '已暂停'
-        : '专注进行中'
-  // 展示层兜底：pauseCount 在 resume 时才 +1，暂停当下不应显示「0 次」
-  const showPauseCount = !!focus && (focus.pauseCount > 0 || focus.segmentStartAt === null)
-  const pauseCountShown = focus
-    ? (focus.segmentStartAt === null ? Math.max(1, focus.pauseCount) : focus.pauseCount)
-    : 0
-
-  // 专注守护：命中屏蔽名单时提醒 + 记数（非侵入，不拦截应用）
-  const guard = useFocusGuard((keyword) => {
-    onToast(`专注守护：检测到「${keyword}」，回到手头的事`)
-    void window.electronAPI?.notify?.('专注守护', `检测到干扰：${keyword}`)
+  const [mode, setMode] = useState<FocusMode>('countdown')
+  const [preset, setPreset] = useState(settings.focusPresets[0] || 25)
+  const [customMin, setCustomMin] = useState('')
+  const [taskId, setTaskId] = useState<number | undefined>()
+  const [freeProjectId, setFreeProjectId] = useState<number | undefined>()
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [dialDiameter, setDialDiameter] = useState<number>(computeDialDiameter)
+  const [hideDemoHint, setHideDemoHint] = useState(() => {
+    try { return localStorage.getItem(DEMO_DISMISS_KEY) === '1' } catch { return false }
   })
 
+  useEffect(() => {
+    const onResize = () => setDialDiameter(computeDialDiameter())
+    window.addEventListener('resize', onResize, { passive: true })
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 15_000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  useEffect(() => {
+    if (!focus && settings.focusPresets.length && !settings.focusPresets.includes(preset) && !customMin) {
+      setPreset(settings.focusPresets[0])
+    }
+  }, [settings.focusPresets, preset, customMin, focus])
+
+  const effectivePlannedMin = useMemo(() => {
+    const parsed = Number(customMin)
+    if (customMin.trim() && Number.isFinite(parsed) && parsed >= 1 && parsed <= 240) {
+      return Math.round(parsed)
+    }
+    return preset
+  }, [customMin, preset])
+
+  const optionGroups = useMemo(() => buildTaskOptionGroups(tasks, projects), [tasks, projects])
+
+  const activeTaskId = focus ? focus.taskId : taskId
+  const selectedTask = activeTaskId !== undefined ? tasks.find((t) => t.id === activeTaskId) : undefined
+  const activeProjectId = focus ? focus.projectId : (selectedTask?.projectId ?? freeProjectId)
+  const selectedProject = activeProjectId !== undefined ? projects.find((p) => p.id === activeProjectId) : undefined
+
+  const todayEntries = useMemo(
+    () => entries.filter((e) => e.startAt >= todayStart && e.durationSec > 0),
+    [entries, todayStart],
+  )
+  const todayFocusSec = useMemo(
+    () => todayEntries.filter((e) => e.category === 'focus').reduce((s, e) => s + e.durationSec, 0),
+    [todayEntries],
+  )
+  const todayTotalRecordedSec = useMemo(
+    () => todayEntries.reduce((s, e) => s + e.durationSec, 0),
+    [todayEntries],
+  )
+  const todayCatBreakdown = useMemo(() => {
+    if (todayTotalRecordedSec <= 0) return []
+    return CATEGORY_LIST.map((cat) => {
+      const sec = todayEntries.filter((e) => e.category === cat).reduce((s, e) => s + e.durationSec, 0)
+      return { cat, sec, pct: (sec / todayTotalRecordedSec) * 100, color: CATEGORY_COLOR[cat] }
+    })
+      .filter((item) => item.sec > 0)
+      .sort((a, b) => b.sec - a.sec)
+  }, [todayEntries, todayTotalRecordedSec])
+
+  const todaySessions = useMemo(
+    () => sessions.filter((s) => s.startAt >= todayStart && s.status === 'completed').length,
+    [sessions, todayStart],
+  )
+  const focusDays = useMemo(
+    () => entries.filter((e) => e.category === 'focus' && e.durationSec > 0).map((e) => fmtDate(e.startAt, 'yyyy-MM-dd')),
+    [entries],
+  )
+  const streak = useMemo(() => computeFocusStreaks(focusDays), [focusDays])
+  const recentDays = useMemo(() => recentActiveDays(focusDays, 7), [focusDays])
+
+  const taskSpentMap = useMemo(() => {
+    const map = new Map<number, number>()
+    for (const e of entries) {
+      if (e.taskId !== undefined) map.set(e.taskId, (map.get(e.taskId) ?? 0) + Math.max(0, e.durationSec))
+    }
+    return map
+  }, [entries])
+
+  const pendingCount = tasks.filter((t) => t.status !== 'done').length
+  const goalPct = Math.min(100, Math.round((todayFocusSec / (Math.max(1, settings.dailyFocusGoalMin) * 60)) * 100))
+
+  // 今日日程纵轴时间流：最多 4 条
+  const { todayEvents, todayScheduleSec } = useMemo(() => {
+    const dayEnd = todayStart + 86_400_000
+    const todays = events
+      .filter((ev) => ev.endAt > todayStart && ev.startAt < dayEnd)
+      .sort((a, b) => a.startAt - b.startAt)
+    const totalSec = todays.reduce((sum, ev) => {
+      const s = Math.max(ev.startAt, todayStart)
+      const e = Math.min(ev.endAt, dayEnd)
+      return sum + Math.max(0, (e - s) / 1000)
+    }, 0)
+    if (todays.length <= 4) {
+      return { todayEvents: todays, todayScheduleSec: totalSec }
+    }
+    const activeOrNext = todays.filter((ev) => ev.endAt > nowMs)
+    const done = todays.filter((ev) => ev.endAt <= nowMs)
+    const picked = activeOrNext.length >= 4
+      ? activeOrNext.slice(0, 4)
+      : [...done.slice(-(4 - activeOrNext.length)), ...activeOrNext]
+    return {
+      todayEvents: picked.sort((a, b) => a.startAt - b.startAt),
+      todayScheduleSec: totalSec,
+    }
+  }, [events, todayStart, nowMs])
+
+  // 今日最近 3 条已记录条目
+  const todayLogEntries = useMemo(
+    () => [...todayEntries].sort((a, b) => b.startAt - a.startAt).slice(0, 3),
+    [todayEntries],
+  )
+
+  // 右栏宽幅待办推荐队列：最多 5 条
+  const upNextTasks = useMemo(() => {
+    const rank = { high: 0, medium: 1, low: 2 }
+    return tasks
+      .filter((t) => t.status !== 'done' && t.id !== activeTaskId)
+      .sort((a, b) => {
+        if (a.status === 'doing' && b.status !== 'doing') return -1
+        if (b.status === 'doing' && a.status !== 'doing') return 1
+        return rank[a.priority] - rank[b.priority] || (a.dueDate ?? Infinity) - (b.dueDate ?? Infinity)
+      })
+      .slice(0, 5)
+  }, [tasks, activeTaskId])
+
+  const now = focus || breakTimer ? Date.now() : nowMs
+
+  const activeMode = focus ? focus.mode : mode
+  const isStopwatch = activeMode === 'stopwatch'
+  const totalSec = focus ? focus.plannedMin * 60 : effectivePlannedMin * 60
+  const clockSec = breakTimer
+    ? Math.max(0, breakTimer.plannedMin * 60 - breakTimer.elapsedSec)
+    : focus
+      ? isStopwatch
+        ? focus.elapsedSec
+        : Math.max(0, totalSec - focus.elapsedSec)
+      : isStopwatch
+        ? 0
+        : totalSec
+  const progressPct = breakTimer
+    ? Math.min(100, (breakTimer.elapsedSec / Math.max(1, breakTimer.plannedMin * 60)) * 100)
+    : focus
+      ? isStopwatch
+        ? Math.min(100, (focus.elapsedSec / 3600) * 100)
+        : Math.min(100, (focus.elapsedSec / Math.max(1, totalSec)) * 100)
+      : 0
+
+  const statusLabel = breakTimer
+    ? breakTimer.kind === 'long' ? '长休息' : '短休息'
+    : !focus
+      ? '待机'
+      : focus.segmentStartAt === null
+        ? '已暂停'
+        : isStopwatch
+          ? '正计时'
+          : '专注中'
+
+  const statusTone: 'accent' | 'live' | 'idle' | '' = breakTimer
+    ? 'live'
+    : focus && focus.segmentStartAt !== null
+      ? 'accent'
+      : focus
+        ? 'idle'
+        : ''
+
+  const projectedEndText = fmtTime(now + clockSec * 1000)
+  const startLabel = focus
+    ? fmtTime(focus.startAt)
+    : breakTimer
+      ? fmtTime(breakTimer.startedAt)
+      : fmtTime(now)
+  const endLabel = isStopwatch ? '∞' : projectedEndText
+
+  const dialSubLabel = breakTimer
+    ? `计划 ${breakTimer.plannedMin} 分钟`
+    : isStopwatch
+      ? `已专注 ${fmtClock(focus?.elapsedSec ?? 0)}`
+      : focus
+        ? `已专注 ${fmtClock(focus.elapsedSec)}`
+        : `计划 ${effectivePlannedMin} 分钟`
+
+  const plannedLabel = breakTimer
+    ? `${breakTimer.plannedMin} MIN`
+    : isStopwatch
+      ? 'FLOW'
+      : `${focus ? focus.plannedMin : effectivePlannedMin} MIN`
+
+  const currentRound = todaySessions + (focus ? 1 : 0)
+  const roundLabel = `第 ${String(currentRound).padStart(2, '0')} 轮`
+
   const handleStart = async () => {
-    await startFocus(preset, taskId)
-    onToast('专注开始，保持心流 💪')
+    await startFocus({
+      mode,
+      plannedMin: effectivePlannedMin,
+      taskId,
+      projectId: taskId === undefined ? freeProjectId : undefined,
+    })
+    showToast(mode === 'stopwatch' ? '自由正计时已开始' : `已开始 ${effectivePlannedMin} 分钟专注`, { variant: 'success' })
   }
 
-  const handleFinish = async () => {
-    const sec = await finishFocus('aborted')
-    onToast(sec && sec >= 60 ? `已结束，记录 ${fmtDuration(sec)}` : '已结束本次专注')
-  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+      const el = e.target as HTMLElement | null
+      if (el && (['input', 'textarea', 'select', 'button'].includes(el.tagName.toLowerCase()) || el.isContentEditable)) return
+      if (breakTimer) return
+      e.preventDefault()
+      if (!focus) void handleStart()
+      else if (focus.segmentStartAt === null) resumeFocus()
+      else pauseFocus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
 
-  const handleComplete = async () => {
-    const sec = await finishFocus('completed')
-    onToast(sec && sec >= 60 ? `已完成，记录 ${fmtDuration(sec)}` : '已记录本次专注')
-  }
-
-  /** 触发器摘要：自由专注、普通任务、已完成任务回显三种情况都不留空白 */
-  const formatSelectedValue = (option?: SelectOption): ReactNode => {
-    if (taskId !== undefined && option === undefined && selectedTask) {
-      return (
-        <>
-          {selectedProject?.color && (
-            <span className="gselect-dot" style={{ background: selectedProject.color }} aria-hidden="true" />
-          )}
-          <span className="gselect-option-label">{selectedTask.title}</span>
-        </>
+  const handleFinish = async (status: 'completed' | 'aborted') => {
+    const sec = await finishFocus(status)
+    if (sec !== undefined) {
+      showToast(
+        sec >= 60 ? `已记录 ${fmtDuration(sec)} 专注` : '已结束本次专注',
+        { variant: status === 'completed' ? 'success' : 'info' },
       )
     }
-    if (!option || option.value === FREE_FOCUS_VALUE) {
-      return <span className="gselect-option-label">{option?.label ?? '自由专注（不关联任务）'}</span>
-    }
-    return (
-      <>
-        {selectedProject?.color && (
-          <span className="gselect-dot" style={{ background: selectedProject.color }} aria-hidden="true" />
-        )}
-        <span className="gselect-option-label">{option.label}</span>
-      </>
-    )
   }
 
+  const bannerTask = completedBanner?.taskId !== undefined
+    ? tasks.find((t) => t.id === completedBanner.taskId)
+    : undefined
+
+  const showWelcomeHint = !hideDemoHint && entries.length === 0 && tasks.length === 0 && projects.length === 0
+  const showCompletedBar = Boolean(completedBanner && !focus && !breakTimer)
+
+  const isCustomRunning =
+    !!focus &&
+    focus.mode === 'countdown' &&
+    !settings.focusPresets.slice(0, 3).includes(focus.plannedMin)
+
   return (
-    <div className="page focus-page">
-      <div className="page-head">
-        <div>
-          <div className="page-title">专注模式</div>
-          <div className="page-desc">选定一件事，屏蔽干扰，把时间完整地交给它</div>
-        </div>
-      </div>
-
-      <div className="focus-wrap">
-        <div className="card focus-hero">
-          {/* 状态行：文字 chip + 预计时长，取代旧 mono uppercase 状态 */}
-          <div className="status-row">
-            <span className="status-chip">{statusText}</span>
-            <span className="timer-estimate">预计 {focus ? focus.plannedMin : preset} 分钟</span>
-          </div>
-
-          {/* 计时块：88px 大数字 + 4px 线性进度，替代旧刻度圆环 */}
-          <div className="timer-block">
-            <div className="timer-label">剩余时间</div>
-            <div className="timer-value">{fmtClock(remainSec)}</div>
-            <div className="timer-track">
-              <div className="timer-fill" style={{ width: `${progress * 100}%` }} />
-              <i className="timer-marker" style={{ left: `${progress * 100}%` }} aria-hidden="true" />
-            </div>
-            <div className="timer-pct">{Math.round(progress * 100)}%</div>
-          </div>
-
-          {reachedGoal && (
-            <div className="focus-done-hint">
-              <CheckCircle2 size={16} aria-hidden="true" />
-              目标时长已到，可以收尾了
-            </div>
-          )}
-
-          {/* 当前任务固定展示：未开始时明确显示「自由专注 · 未关联任务」 */}
-          <div className="focus-current">
-            <span className="current-target" aria-hidden="true" />
-            <div className="current-text">
-              <span className="current-label">当前任务</span>
-              <span className="current-title" title={selectedTask ? selectedTask.title : '自由专注 · 未关联任务'}>
-                {selectedTask ? selectedTask.title : '自由专注 · 未关联任务'}
-              </span>
-              {selectedTask && (
-                <span className="current-project">
-                  {selectedProject?.color && (
-                    <span className="gselect-dot" style={{ background: selectedProject.color }} aria-hidden="true" />
-                  )}
-                  {selectedProject?.name ?? '未分类'}
-                </span>
-              )}
-            </div>
-            {showPauseCount && <span className="current-pause">· 已暂停 {pauseCountShown} 次</span>}
-          </div>
-
-          {/* 今日专注目标：全页唯一的进度展示，纯色填充、无 tip 光点 */}
-          <div className="focus-goal">
-            <div className="goal-head">
-              <span className="goal-label">今日专注目标</span>
-              <b className="goal-pct">{goalPct}%</b>
-            </div>
-            <div className="goal-track">
-              <div className="goal-fill" style={{ width: `${goalProgress * 100}%` }} />
-            </div>
-            <div className="goal-read">
-              <span className="goal-now"><b>{todayFocusMin}</b> / {dailyGoalMin} 分钟</span>
-              <span className={`goal-state ${goalReached ? 'reached' : ''}`}>
-                {goalReached ? '已达成 · 保持' : '继续专注'}
-              </span>
-            </div>
-          </div>
-
-          <div className="focus-divider" />
-
-          {/* 今日概览：全页唯一，固定在左卡内 */}
-          <div className="focus-overview" aria-label="今日概览">
-            <div className="overview-title"><Timer size={14} aria-hidden="true" />今日概览</div>
-            <div className="overview-stats">
-              <div className="overview-stat">
-                <span>专注时长</span>
-                <strong className="accent">{fmtDuration(todayFocusSec)}</strong>
-              </div>
-              <div className="overview-stat">
-                <span>完成专注</span>
-                <strong>{todaySessions} 次</strong>
-              </div>
-              <div className="overview-stat">
-                <span>待办剩余</span>
-                <strong>{tasks.filter((t) => t.status !== 'done').length} 项</strong>
-              </div>
-              <div className="overview-stat">
-                <span>日期</span>
-                <strong>{fmtDate(Date.now(), 'M月d日')}</strong>
-              </div>
-            </div>
-          </div>
-
-          {focus && guard.distractionCount > 0 && (
-            <div className="guard-alert">
-              <ShieldAlert size={14} aria-hidden="true" />
-              本次专注已检测到 {guard.distractionCount} 次干扰
-              {guard.lastHit && <span>· 最近：{guard.lastHit}</span>}
-            </div>
-          )}
-
-          <div className="focus-controls">
-            {!focus ? (
-              <button className="btn btn-primary" onClick={handleStart}>
-                <Play size={17} fill="currentColor" aria-hidden="true" />开始专注
-              </button>
-            ) : reachedGoal ? (
-              <button className="btn btn-primary" onClick={handleComplete}>
-                <CheckCircle2 size={17} aria-hidden="true" />完成并记录
-              </button>
-            ) : (
-              <>
-                {focus.segmentStartAt === null
-                  ? <button className="btn btn-primary" onClick={resumeFocus}>
-                      <Play size={17} fill="currentColor" aria-hidden="true" />继续
-                    </button>
-                  : <button className="btn btn-ghost" onClick={pauseFocus}>
-                      <Pause size={17} aria-hidden="true" />暂停
-                    </button>}
-                <button className="btn btn-danger" onClick={handleFinish}>
-                  <Square size={15} aria-hidden="true" />结束
-                </button>
-              </>
-            )}
-          </div>
-
-          {!reachedGoal && (
-            <div className="focus-ambient-note">
-              {focus ? '保持节奏，你正在变得更好' : '一次只做一件事 · 把时间交给重要的事'}
-            </div>
+    <div className="bento-focus-wrap">
+      {/* 极简无边框上下文信息条（无传统厚重顶栏） */}
+      <header className="studio-context-bar" aria-label="工作台状态">
+        <div className="ctx-left">
+          <span className="ctx-date">{fmtDate(nowMs, 'M月d日 EEEE')}</span>
+          <span className="ctx-sep" aria-hidden="true" />
+          <span className={`status-dot ${statusTone}`} />
+          <span className="ctx-status">{statusLabel}</span>
+          <span className="ctx-muted tabular">· {roundLabel}</span>
+          {selectedProject && (
+            <span className="ctx-proj">
+              <span className="proj-dot" style={{ background: selectedProject.color, width: 6, height: 6 }} />
+              <span>{selectedProject.name}</span>
+            </span>
           )}
         </div>
 
-        <div className="focus-side">
-          <div className="card card-pad settings-card">
-            <div className="card-title">时长设置</div>
-            <div className="card-sub">选择预设时长或关联任务</div>
-
-            <div className="setting-section">
-              <div className="section-label">预设时长</div>
-              <div className="preset-list">
-                {presets.map((m) => (
-                  <button key={m} className={`preset ${preset === m && !focus ? 'active' : ''}`}
-                    disabled={!!focus} onClick={() => setPreset(m)}>
-                    {m}<small>分钟</small>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="setting-section">
-              <div className="section-label">关联任务</div>
-              <GroupedSelect
-                groups={optionGroups}
-                value={taskId}
-                onChange={(next) => setTaskId(typeof next === 'number' ? next : undefined)}
-                disabled={!!focus}
-                placeholder="自由专注（不关联任务）"
-                ariaLabel="选择关联任务"
-                formatValue={formatSelectedValue}
-              />
-              <div className="setting-hint">完成整段专注将自动标记任务为完成</div>
-              <div className="setting-hint">预设时长可在「设置」中自定义</div>
-            </div>
-          </div>
-
-          <SoundscapeCard onToast={onToast} />
-
-          <button className="btn btn-ghost focus-schedule-btn" onClick={onGoSchedule}>
-            <Coffee size={15} aria-hidden="true" /> 看看今天的日程安排
-            <span className="schedule-arrow" aria-hidden="true">→</span>
+        <div className="ctx-right">
+          <button
+            className="ctx-pill-btn"
+            title="命令面板 (Ctrl+K)"
+            onClick={() => setCommandPaletteOpen(true)}
+          >
+            <Search size={12.5} strokeWidth={1.75} />
+            <span>命令</span>
+            <kbd className="kbd">Ctrl K</kbd>
           </button>
         </div>
-      </div>
+      </header>
 
+      {showCompletedBar && completedBanner ? (
+        <div className="focus-banner bento-complete-bar" role="status">
+          <div className="focus-banner-head">
+            <CheckCircle2 size={14} style={{ color: 'var(--green)', flexShrink: 0 }} />
+            <span className="focus-banner-label">
+              {completedBanner.status === 'completed' ? '本轮专注已完成' : '本轮已记录'}
+            </span>
+            <span className="focus-banner-dur tabular">· {fmtDuration(completedBanner.durationSec)}</span>
+          </div>
+          <div className="focus-banner-actions">
+            <button className="btn sm" onClick={() => startBreak('short')}>
+              <Coffee size={13} />短休 {settings.shortBreakMin}m
+            </button>
+            <button className="btn ghost sm" onClick={() => startBreak('long')}>
+              长休 {settings.longBreakMin}m
+            </button>
+            {bannerTask && bannerTask.status !== 'done' && (
+              <button
+                className="btn subtle sm"
+                onClick={async () => {
+                  await completeTask(bannerTask.id!)
+                  showToast(`已完成任务「${bannerTask.title}」`, { variant: 'success' })
+                  dismissCompletedBanner()
+                }}
+              >
+                <CheckCircle2 size={13} />标记完成
+              </button>
+            )}
+            <button
+              className="icon-btn sm"
+              aria-label="关闭提示"
+              title="知道了"
+              onClick={dismissCompletedBanner}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      ) : showWelcomeHint ? (
+        <div className="welcome-strip bento-welcome">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <Layers size={14} style={{ color: 'var(--text-faint)', flexShrink: 0 }} />
+            <span style={{ fontSize: 12.5, color: 'var(--text-sub)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              初次使用？一键载入近 14 天示例项目与日程
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <button
+              className="btn sm"
+              onClick={async () => {
+                await seedDemoData()
+                showToast('已载入 14 天示例数据', { variant: 'success' })
+              }}
+            >
+              载入体验数据
+            </button>
+            <button
+              className="icon-btn sm"
+              aria-label="关闭引导"
+              onClick={() => {
+                setHideDemoHint(true)
+                try { localStorage.setItem(DEMO_DISMISS_KEY, '1') } catch { /* ignore */ }
+              }}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="bento-studio-grid">
+        {/* 左主列：光学玻璃主角主舱 + 下层并排双卡 */}
+        <div className="bento-left-col">
+          <section className="card bento-hero" aria-label="专注主舞台">
+            <div className="hero-split">
+              <div className="hero-dial-pane">
+                <FocusDial
+                  clockText={fmtClock(clockSec)}
+                  subLabel={dialSubLabel}
+                  progressPct={progressPct}
+                  statusLabel={statusLabel}
+                  statusTone={statusTone}
+                  roundLabel={roundLabel}
+                  plannedLabel={plannedLabel}
+                  diameter={dialDiameter}
+                  isBreak={!!breakTimer}
+                  running={!!focus && focus.segmentStartAt !== null}
+                />
+              </div>
+
+              <div className="hero-cockpit">
+                <div className="hero-top-meta">
+                  <span className="bento-window-tag mono tabular">
+                    {isStopwatch && !focus ? 'FLOWTIME' : `${startLabel} – ${endLabel}`}
+                  </span>
+                  <span className="bento-shortcut-hint">
+                    <kbd className="kbd">Space</kbd> {focus ? (focus.segmentStartAt === null ? '继续' : '暂停') : '开始'}
+                  </span>
+                </div>
+
+                <div className="hero-title-group">
+                  <span className="hero-eyebrow">当前专注</span>
+                  <h1 className="hero-task-title">
+                    {selectedTask ? selectedTask.title : '自由专注'}
+                  </h1>
+                </div>
+
+                {focus ? (
+                  <label className="studio-note-field">
+                    <PenLine size={13} strokeWidth={1.7} />
+                    <input
+                      placeholder="记下一句此刻进展或灵感…"
+                      value={focus.sessionNote}
+                      onChange={(e) => setFocusNote(e.target.value)}
+                    />
+                  </label>
+                ) : (
+                  <div className="hero-select-row">
+                    <div className="bento-task-select-wrap">
+                      <GroupedSelect
+                        groups={optionGroups}
+                        value={activeTaskId}
+                        onChange={(next) => {
+                          const id = typeof next === 'number' ? next : undefined
+                          setTaskId(id)
+                          if (id !== undefined) {
+                            const t = tasks.find((x) => x.id === id)
+                            if (t?.estimatedMin && mode === 'countdown') {
+                              setCustomMin(String(Math.min(240, t.estimatedMin)))
+                            }
+                          }
+                        }}
+                        placeholder="自由专注（不关联任务）"
+                        formatValue={(opt) => {
+                          if (!opt || opt.value === FREE_FOCUS_VALUE) {
+                            return <span className="gselect-option-label">自由专注（不关联任务）</span>
+                          }
+                          const t = tasks.find((x) => x.id === opt.value)
+                          const p = t?.projectId !== undefined ? projects.find((x) => x.id === t.projectId) : undefined
+                          return (
+                            <>
+                              {p && <span className="gselect-dot" style={{ background: p.color }} />}
+                              <span className="gselect-option-label">{opt.label}</span>
+                            </>
+                          )
+                        }}
+                      />
+                    </div>
+                    {activeTaskId === undefined && projects.length > 0 && (
+                      <select
+                        className="select bento-proj-select"
+                        value={freeProjectId ?? ''}
+                        onChange={(e) => setFreeProjectId(e.target.value ? Number(e.target.value) : undefined)}
+                      >
+                        <option value="">未分类</option>
+                        {projects.map((p) => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                )}
+
+                <div className="bento-preset-group" role="group" aria-label="时长与模式">
+                  {settings.focusPresets.slice(0, 3).map((m) => {
+                    const active = focus
+                      ? focus.mode === 'countdown' && focus.plannedMin === m
+                      : mode === 'countdown' && !customMin && preset === m
+                    return (
+                      <button
+                        key={m}
+                        disabled={!!focus}
+                        className={`bento-preset-pill tabular ${active ? (focus ? 'running-active' : 'active') : ''}`}
+                        onClick={() => {
+                          setMode('countdown')
+                          setCustomMin('')
+                          setPreset(m)
+                        }}
+                      >
+                        {m}m
+                      </button>
+                    )
+                  })}
+                  <input
+                    className={`bento-custom-input tabular ${isCustomRunning ? 'running-active' : ''}`}
+                    type="number"
+                    min="1"
+                    max="240"
+                    disabled={!!focus}
+                    placeholder="自定"
+                    aria-label="自定义分钟数"
+                    value={isCustomRunning ? String(focus.plannedMin) : customMin}
+                    onChange={(e) => {
+                      setMode('countdown')
+                      setCustomMin(e.target.value)
+                    }}
+                  />
+                  <button
+                    disabled={!!focus}
+                    className={`bento-preset-pill ${activeMode === 'stopwatch' ? (focus ? 'running-active' : 'active') : ''}`}
+                    onClick={() => setMode('stopwatch')}
+                  >
+                    正计时
+                  </button>
+                </div>
+
+                <div className="hero-actions">
+                  {breakTimer ? (
+                    <button className="btn-orb-primary wide" onClick={skipBreak}>跳过休息</button>
+                  ) : !focus ? (
+                    <button className="btn-orb-primary wide" onClick={() => void handleStart()}>
+                      <Play size={14} fill="currentColor" />
+                      <span>{mode === 'stopwatch' ? '开始正计时' : `开始 ${effectivePlannedMin}m`}</span>
+                    </button>
+                  ) : (
+                    <>
+                      {focus.segmentStartAt === null ? (
+                        <button className="btn-orb-primary" onClick={resumeFocus}>
+                          <Play size={14} fill="currentColor" />
+                          <span>继续</span>
+                        </button>
+                      ) : (
+                        <button className="btn-orb-primary" onClick={pauseFocus}>
+                          <span className="orb-live-bead" aria-hidden="true" />
+                          <Pause size={14} fill="currentColor" />
+                          <span>暂停</span>
+                        </button>
+                      )}
+                      {focus.mode === 'countdown' && (
+                        <button
+                          className="btn-orb-ghost"
+                          title="延长 5 分钟"
+                          onClick={() => {
+                            extendFocus(5)
+                            showToast('已延长 5 分钟')
+                          }}
+                        >
+                          <Plus size={13} />5m
+                        </button>
+                      )}
+                      <button
+                        className={focus.mode === 'stopwatch' ? 'btn-orb-ghost' : 'btn-orb-end'}
+                        onClick={() => void handleFinish(focus.mode === 'stopwatch' ? 'completed' : 'aborted')}
+                      >
+                        {focus.mode === 'stopwatch' ? <CheckCircle2 size={14} /> : <Square size={11} fill="currentColor" />}
+                        {focus.mode === 'stopwatch' ? '完成' : '结束'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {focus && focus.distractionCount > 0 && (
+              <div className="focus-guard-strip bento-guard-pill">
+                <ShieldAlert size={13} />
+                <span>检测到 {focus.distractionCount} 次干扰</span>
+                {lastHit && <span style={{ opacity: 0.78 }}>· {lastHit}</span>}
+              </div>
+            )}
+          </section>
+
+          {/* 下层并排双卡：连续纵轴时间线日程流 + 立体声学触控矩阵 */}
+          <div className="bento-left-bottom">
+            <section className="card bento-schedule-card" aria-label="今日日程">
+              <div className="bento-card-head">
+                <div className="bento-card-title-row">
+                  <CalendarDays size={14} strokeWidth={1.75} style={{ color: 'var(--accent)' }} />
+                  <span className="card-title">今日日程</span>
+                  <span className="bento-date-tag tabular">{format(todayStart, 'M/d')}</span>
+                  {todayScheduleSec > 0 && (
+                    <span className="bento-sched-total tabular">{fmtDurationShort(todayScheduleSec)}</span>
+                  )}
+                </div>
+                <button className="text-link-btn" onClick={() => navigate({ type: 'schedule' })}>全部</button>
+              </div>
+
+              {todayEvents.length > 0 ? (
+                <div className="bento-event-list timeline-axis">
+                  {todayEvents.map((ev) => {
+                    const isNow = ev.startAt <= nowMs && ev.endAt > nowMs
+                    const isDone = ev.endAt <= nowMs
+                    const badgeText = isNow ? '进行中' : isDone ? '已完成' : '待开始'
+                    const nodeColor = ev.color || EVENT_COLOR[ev.type]
+                    return (
+                      <button
+                        type="button"
+                        className={`bento-event-row ${isDone ? 'done' : isNow ? 'live' : ''}`}
+                        key={ev.id ?? `${ev.title}-${ev.startAt}`}
+                        onClick={() => navigate({ type: 'schedule' })}
+                      >
+                        <span className="bento-event-start mono tabular">{fmtTime(ev.startAt)}</span>
+                        <span className="bento-timeline-node-wrap" aria-hidden="true">
+                          <span
+                            className={`bento-timeline-node ${isNow ? 'live' : isDone ? 'done' : ''}`}
+                            style={{ borderColor: nodeColor, background: isDone ? 'var(--bg)' : nodeColor }}
+                          />
+                        </span>
+                        <div className="bento-event-main">
+                          <div className="bento-event-title truncate">{ev.title}</div>
+                          <div className="bento-event-time tabular">{fmtTime(ev.startAt)} — {fmtTime(ev.endAt)}</div>
+                        </div>
+                        <span className={`bento-event-badge ${isNow ? 'live' : isDone ? 'done' : ''}`}>{badgeText}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <button className="bento-event-empty" onClick={() => navigate({ type: 'schedule' })}>
+                  <span className="bento-empty-icon" aria-hidden="true">
+                    <CalendarDays size={16} strokeWidth={1.6} />
+                  </span>
+                  <span className="bento-empty-title">今日暂无日程</span>
+                  <span className="bento-empty-cta">前往规划</span>
+                </button>
+              )}
+            </section>
+
+            <div className="card bento-sound-card">
+              <SoundscapeCard embedded />
+            </div>
+          </div>
+        </div>
+
+        {/* 右副列：顶双 KPI + 宽幅队列 + 分类占比今日记录归档卡 */}
+        <div className="bento-right-col">
+          <div className="bento-kpi-pair">
+            <button
+              className="card bento-kpi-card"
+              onClick={() => navigate({ type: 'analytics', tab: 'overview' })}
+            >
+              <div className="bento-kpi-top">
+                <span className="bento-kpi-label">今日专注</span>
+                <span className="bento-kpi-sub tabular">目标 {settings.dailyFocusGoalMin}m</span>
+              </div>
+              <div className="bento-kpi-body">
+                <MiniRing
+                  pct={goalPct}
+                  size={48}
+                  strokeWidth={4}
+                  color={goalPct >= 100 ? 'var(--green)' : 'var(--accent)'}
+                  label={`${goalPct}%`}
+                />
+                <div className="bento-kpi-val">
+                  <SplitDuration sec={todayFocusSec} size={26} />
+                  <span className="bento-kpi-foot tabular">完成 {todaySessions} 轮</span>
+                </div>
+              </div>
+            </button>
+
+            <button
+              className="card bento-kpi-card"
+              onClick={() => navigate({ type: 'todo' })}
+            >
+              <div className="bento-kpi-top">
+                <span className="bento-kpi-label">专注节律</span>
+                <span className="bento-kpi-sub gold tabular">最佳 {streak.best} 天</span>
+              </div>
+              <div className="bento-kpi-val streak">
+                <span className="bento-streak-num tabular"><strong>{streak.current}</strong> 天</span>
+                <div className="bento-streak-foot">
+                  <StreakDots days={recentDays} />
+                  <span className="bento-kpi-foot tabular">待办 {pendingCount} 项</span>
+                </div>
+              </div>
+            </button>
+          </div>
+
+          <section className="card bento-queue-card" aria-label="接下来">
+            <div className="bento-card-head">
+              <div className="bento-card-title-row">
+                <span className="card-title">接下来</span>
+                <span className="bento-date-tag tabular">{pendingCount}</span>
+              </div>
+              <button className="text-link-btn" onClick={() => navigate({ type: 'todo' })}>全部</button>
+            </div>
+
+            {upNextTasks.length > 0 ? (
+              <div className="bento-queue-list">
+                {upNextTasks.map((t) => {
+                  const p = t.projectId !== undefined ? projects.find((x) => x.id === t.projectId) : undefined
+                  const spentMin = Math.round((taskSpentMap.get(t.id!) ?? 0) / 60)
+                  const estMin = t.estimatedMin ?? 0
+                  const ratio = estMin > 0 ? Math.min(100, Math.round((spentMin / estMin) * 100)) : 0
+                  return (
+                    <div className="queue-row bento-queue-row" key={t.id}>
+                      <div
+                        className="queue-item-main"
+                        onClick={() => {
+                          if (!focus) {
+                            setTaskId(t.id)
+                            if (t.estimatedMin && mode === 'countdown') setCustomMin(String(Math.min(240, t.estimatedMin)))
+                          }
+                        }}
+                      >
+                        <div className="queue-item-title truncate">{t.title}</div>
+                        <div className="queue-item-meta-row">
+                          <span className="queue-item-meta">
+                            {p && <span className="proj-dot" style={{ background: p.color, width: 5, height: 5 }} />}
+                            <span>{p ? p.name : '未分类'}</span>
+                          </span>
+                          {estMin > 0 && (
+                            <span className="queue-est-pill tabular">
+                              <span className="queue-est-track">
+                                <i style={{ width: `${ratio}%`, background: ratio > 100 ? 'var(--amber)' : p?.color || 'var(--accent)' }} />
+                              </span>
+                              <span>{spentMin > 0 ? `${spentMin}/` : ''}{estMin}m</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        className="icon-btn sm spatial-queue-play"
+                        title="立即开始"
+                        disabled={!!focus}
+                        onClick={async () => {
+                          await startFocus({
+                            mode,
+                            plannedMin: t.estimatedMin || effectivePlannedMin,
+                            taskId: t.id,
+                          })
+                          showToast(`已开始专注「${t.title}」`, { variant: 'success' })
+                        }}
+                      >
+                        <Play size={11} fill="currentColor" />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="queue-empty-state">
+                <span className="bento-empty-icon" aria-hidden="true">
+                  <ListTodo size={16} strokeWidth={1.6} />
+                </span>
+                <span className="bento-empty-title">暂无待办任务</span>
+                <button className="bento-empty-cta" onClick={() => navigate({ type: 'todo' })}>
+                  添加待办
+                </button>
+              </div>
+            )}
+          </section>
+
+          <section className="card bento-log-card" aria-label="今日记录">
+            <div className="bento-card-head">
+              <div className="bento-card-title-row">
+                <Clock size={14} strokeWidth={1.75} style={{ color: 'var(--accent)' }} />
+                <span className="card-title">今日记录</span>
+              </div>
+              <button className="text-link-btn" onClick={() => navigate({ type: 'analytics', tab: 'overview' })}>查看分析</button>
+            </div>
+
+            {todayLogEntries.length > 0 ? (
+              <div className="bento-log-list">
+                {todayLogEntries.map((entry) => {
+                  const task = entry.taskId !== undefined ? tasks.find((t) => t.id === entry.taskId) : undefined
+                  const title = task?.title || entry.note?.trim() || CATEGORY_LABEL[entry.category]
+                  return (
+                    <div className="bento-log-row" key={entry.id ?? `${entry.startAt}-${entry.endAt}`}>
+                      <span className="bento-log-bar" style={{ background: CATEGORY_COLOR[entry.category] }} />
+                      <div className="bento-log-main">
+                        <div className="bento-log-title truncate">{title}</div>
+                        <div className="bento-log-time tabular">
+                          {fmtTime(entry.startAt)} — {fmtTime(entry.endAt)} · {CATEGORY_LABEL[entry.category]}
+                        </div>
+                      </div>
+                      <span className="bento-log-dur mono tabular">{fmtDurationShort(entry.durationSec)}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="bento-log-empty">
+                <span className="bento-empty-icon" aria-hidden="true">
+                  <Clock size={16} strokeWidth={1.6} />
+                </span>
+                <span className="bento-empty-title">完成本轮专注后自动归档</span>
+              </div>
+            )}
+
+            {/* 分类占比堆叠微条 */}
+            <div className="bento-log-dist-bar" aria-label="今日时间构成">
+              {todayCatBreakdown.length > 0 ? (
+                todayCatBreakdown.map((item) => (
+                  <span
+                    key={item.cat}
+                    title={`${CATEGORY_LABEL[item.cat]} · ${fmtDurationShort(item.sec)} (${Math.round(item.pct)}%)`}
+                    style={{ width: `${Math.max(4, item.pct)}%`, background: item.color }}
+                  />
+                ))
+              ) : (
+                <span style={{ width: '100%', background: 'var(--surface-3)' }} />
+              )}
+            </div>
+
+            <div className="bento-log-foot">
+              <span>今日累计记录</span>
+              <span className="bento-log-sum tabular">{fmtDurationShort(todayTotalRecordedSec)}</span>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
   )
 }

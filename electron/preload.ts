@@ -1,25 +1,117 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
-// 只暴露白名单 API，渲染进程拿不到 ipcRenderer 本体
+export interface TrayStatePayload {
+  active: boolean
+  paused: boolean
+  mode: 'focus' | 'break' | 'idle'
+  label: string
+  timeText: string
+  defaultMin: number
+}
+
+export type FloatingWidgetStyle = 'timer' | 'work-hours' | 'expanded' | 'minimal'
+
+export interface FloatingUpcomingEvent {
+  id: number
+  title: string
+  startAt: number
+  minsUntil: number
+  isLive: boolean
+  color: string
+  taskId?: number
+}
+
+export interface FloatingStatePayload {
+  active: boolean
+  paused: boolean
+  mode: 'focus' | 'break' | 'idle'
+  label: string
+  timeText: string
+  progress: number
+  theme: 'dark' | 'light'
+  accent: 'indigo' | 'mist' | 'cyan' | 'emerald' | 'amber'
+  defaultMin: number
+  projectName?: string
+  projectColor?: string
+  todayFocusSec: number
+  dailyFocusGoalMin: number
+  todayGoalPct: number
+  todaySessions: number
+  overdueBreak: boolean
+  upcomingEvent?: FloatingUpcomingEvent | null
+  presets: number[]
+  widgetStyle: FloatingWidgetStyle
+  autoHideOnHover: boolean
+  ambientOn: boolean
+  ambientSceneLabel: string
+}
+
+export type FloatingCommand =
+  | { type: 'start'; plannedMin?: number; taskId?: number }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'extend'; minutes: number }
+  | { type: 'finish' }
+  | { type: 'skip-break' }
+  | { type: 'show-main' }
+  | { type: 'close-floating' }
+  | { type: 'set-style'; style: FloatingWidgetStyle }
+  | { type: 'set-auto-hide'; enabled: boolean }
+  | { type: 'toggle-ambient' }
+
+export type SystemPowerEvent = 'suspend' | 'resume' | 'lock-screen' | 'unlock-screen'
+
 const api = {
-  openExternal: (url: string) => ipcRenderer.invoke('open-external', url),
-  notify: (title: string, body: string) => ipcRenderer.invoke('notify', { title, body }),
-  getVersion: () => ipcRenderer.invoke('app-version'),
-  isDev: () => ipcRenderer.invoke('is-dev'),
-  activeWindowTitle: () => ipcRenderer.invoke('active-window-title'),
-  activeWindowInfo: () => ipcRenderer.invoke('active-window-info'),
-  /** Obsidian 每日日志：选择文件夹 / 写日志 / 检查路径 */
+  platform: process.platform,
+  openExternal: (url: string) => ipcRenderer.invoke('open-external', url) as Promise<void>,
+  notify: (title: string, body: string) => ipcRenderer.invoke('notify', { title, body }) as Promise<void>,
+  getVersion: () => ipcRenderer.invoke('app-version') as Promise<string>,
+  isDev: () => ipcRenderer.invoke('is-dev') as Promise<boolean>,
+  activeWindowTitle: () => ipcRenderer.invoke('active-window-title') as Promise<string>,
+  activeWindowInfo: () => ipcRenderer.invoke('active-window-info') as Promise<string>,
+  setMiniMode: (enabled: boolean) => ipcRenderer.invoke('set-mini-mode', enabled) as Promise<boolean>,
+  toggleFloatingWindow: (show?: boolean) => ipcRenderer.invoke('toggle-floating-window', show) as Promise<boolean>,
+  syncFloatingState: (payload: FloatingStatePayload) => ipcRenderer.send('floating-state-sync', payload),
+  getFloatingState: () => ipcRenderer.invoke('get-floating-state') as Promise<FloatingStatePayload | null>,
+  sendFloatingCommand: (cmd: FloatingCommand) => ipcRenderer.send('floating-command', cmd),
+  onFloatingState: (handler: (payload: FloatingStatePayload) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, payload: FloatingStatePayload) => handler(payload)
+    ipcRenderer.on('floating-state', listener)
+    return () => ipcRenderer.removeListener('floating-state', listener)
+  },
+  setFloatingIgnoreMouse: (ignore: boolean) => ipcRenderer.send('floating-set-ignore-mouse', ignore),
+  resizeFloatingWindow: (width: number, height: number) =>
+    ipcRenderer.invoke('floating-resize', { width, height }) as Promise<'left' | 'right'>,
+  onFloatingToggleMenu: (handler: () => void) => {
+    const listener = () => handler()
+    ipcRenderer.on('floating-toggle-menu', listener)
+    return () => ipcRenderer.removeListener('floating-toggle-menu', listener)
+  },
+  startFloatingDrag: () => ipcRenderer.send('floating-drag-start'),
+  moveFloatingDrag: (dx: number, dy: number) => ipcRenderer.send('floating-drag-move', { dx, dy }),
+  endFloatingDrag: () => ipcRenderer.send('floating-drag-end'),
+  onFloatingAction: (handler: (cmd: FloatingCommand) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, cmd: FloatingCommand) => handler(cmd)
+    ipcRenderer.on('floating-action', listener)
+    return () => ipcRenderer.removeListener('floating-action', listener)
+  },
+  syncWindowTheme: (theme: 'dark' | 'light') => ipcRenderer.send('sync-window-theme', theme),
+  syncTrayState: (payload: TrayStatePayload) => ipcRenderer.send('sync-tray-state', payload),
   pickFolder: () => ipcRenderer.invoke('pick-folder') as Promise<string | null>,
   writeDailyNote: (baseDir: string, fileName: string, content: string) =>
     ipcRenderer.invoke('write-daily-note', { baseDir, fileName, content }) as Promise<string>,
-  checkFolder: (folder: string) => ipcRenderer.invoke('check-folder', folder) as Promise<{ ok: boolean; reason: string }>,
-  /** 监听托盘/全局快捷键动作，返回取消监听函数 */
+  checkFolder: (folder: string) =>
+    ipcRenderer.invoke('check-folder', folder) as Promise<{ ok: boolean; reason: string }>,
   onAppAction: (handler: (action: string) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, action: string) => handler(action)
     ipcRenderer.on('app-action', listener)
     return () => ipcRenderer.removeListener('app-action', listener)
   },
-  /** 通知主进程：渲染侧的退出结算已完成，可以真正退出 */
+  onPowerEvent: (handler: (event: SystemPowerEvent) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: SystemPowerEvent) => handler(event)
+    ipcRenderer.on('system-power', listener)
+    return () => ipcRenderer.removeListener('system-power', listener)
+  },
   quitReady: () => ipcRenderer.send('quit-ready'),
 }
 

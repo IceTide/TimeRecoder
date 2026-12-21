@@ -1,140 +1,124 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Download, Upload, Info, Save, Activity, Plus, Trash2, ShieldCheck, Sparkles } from 'lucide-react'
-import { getSetting, setSetting, exportBackup, importBackup, validateBackup } from '../db/database'
-import { useStore } from '../store/useStore'
-import { makeRuleId } from '../utils/classify'
-import { learnedRuleKey, learnRules } from '../utils/smartClassify'
-import EmptyState from '../components/EmptyState'
-import ObsidianSettings from '../components/ObsidianSettings'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  DEFAULT_BLOCK_RULES, DEFAULT_GUARD_INTERVAL_SEC, blockRuleKey, sanitizeBlockRules,
-  type BlockRule,
-} from '../utils/focusGuard'
-import type { ClassifyRule, TimeCategory } from '../types'
-import { CATEGORY_LABEL } from '../utils/time'
+  Activity, BookOpen, Database, Download, Info, Keyboard, Moon, Palette,
+  Plus, RotateCcw, ShieldCheck, SlidersHorizontal, Sun, Timer, Trash2, Upload, Volume2,
+} from 'lucide-react'
+import EmptyState from '../components/EmptyState'
+import Modal from '../components/Modal'
+import ObsidianSettings from '../components/ObsidianSettings'
+import appIcon from '../assets/app-icon.png'
+import { exportBackup, importBackup, validateBackup } from '../db/database'
+import { DEFAULT_AUTO_RULES, makeRuleId } from '../domain/classify'
+import { blockRuleKey } from '../domain/focusGuard'
+import { learnedRuleKey, learnRules } from '../domain/smartClassify'
+import { entriesToCsv } from '../domain/analytics'
+import { exportReport } from '../domain/reportExport'
+import { playCompletionChime } from '../domain/ambientSound'
+import { CATEGORY_LABEL, CATEGORY_LIST } from '../domain/time'
+import { useStore } from '../store/useStore'
+import { useUIStore } from '../store/useUIStore'
+import { showToast } from '../store/useToastStore'
+import type { AccentPreset, BlockRule, ClassifyRule, SettingsSection, TimeCategory } from '../types'
 
-interface Props { onToast: (msg: string) => void }
+const SECTIONS: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
+  { id: 'appearance', label: '外观与主题', icon: Palette },
+  { id: 'focus', label: '专注与守护', icon: Timer },
+  { id: 'tracking', label: '自动活动追踪', icon: Activity },
+  { id: 'smart', label: '智能归类学习', icon: SlidersHorizontal },
+  { id: 'obsidian', label: 'Obsidian 集成', icon: BookOpen },
+  { id: 'shortcuts', label: '快捷键', icon: Keyboard },
+  { id: 'data', label: '数据与备份', icon: Database },
+  { id: 'about', label: '关于', icon: Info },
+]
 
-const CATS: TimeCategory[] = ['focus', 'meeting', 'admin', 'learning', 'other']
+const ACCENTS: { id: AccentPreset; label: string; swatch: string }[] = [
+  { id: 'indigo', label: '静谧晴蓝', swatch: '#4C7BAE' },
+  { id: 'mist', label: '浅空淡蓝', swatch: '#84A8CB' },
+  { id: 'cyan', label: '冰川青蓝', swatch: '#4E8E9D' },
+  { id: 'emerald', label: '森屿青绿', swatch: '#508F6B' },
+  { id: 'amber', label: '暖阳琥珀', swatch: '#B58750' },
+]
 
-export default function SettingsPage({ onToast }: Props) {
-  const {
-    loadAll, autoEnabled, autoIntervalSec, autoMinSec, autoRules, autoCurrent,
-    setAutoEnabled, setAutoIntervalSec, setAutoMinSec, setAutoRules,
-    classifyCorrections, dismissedRuleKeys, adoptLearnedRule, dismissLearnedRule,
-  } = useStore()
-  const [presets, setPresets] = useState<number[]>([25, 50, 90])
-  const [breakMin, setBreakMin] = useState(45)
-  const [dailyGoalMin, setDailyGoalMin] = useState(120)
-  const [version, setVersion] = useState('')
-  const [isWin, setIsWin] = useState(true)
-  const [draftRules, setDraftRules] = useState<ClassifyRule[]>(autoRules)
-  const [newKw, setNewKw] = useState('')
-  const [newCat, setNewCat] = useState<TimeCategory>('focus')
-  const [guardEnabled, setGuardEnabled] = useState(false)
-  const [guardInterval, setGuardInterval] = useState(DEFAULT_GUARD_INTERVAL_SEC)
-  const [blockRules, setBlockRules] = useState<BlockRule[]>(DEFAULT_BLOCK_RULES)
+export default function SettingsPage() {
+  const settings = useStore((s) => s.settings)
+  const autoCurrent = useStore((s) => s.autoCurrent)
+  const autoIdle = useStore((s) => s.autoIdle)
+  const entries = useStore((s) => s.entries)
+  const projects = useStore((s) => s.projects)
+  const tasks = useStore((s) => s.tasks)
+  const classifyCorrections = useStore((s) => s.classifyCorrections)
+  const dismissedRuleKeys = useStore((s) => s.dismissedRuleKeys)
+
+  const updateSettings = useStore((s) => s.updateSettings)
+  const adoptLearnedRule = useStore((s) => s.adoptLearnedRule)
+  const dismissLearnedRule = useStore((s) => s.dismissLearnedRule)
+  const loadAll = useStore((s) => s.loadAll)
+  const seedDemoData = useStore((s) => s.seedDemoData)
+  const resetAllData = useStore((s) => s.resetAllData)
+
+  const route = useUIStore((s) => s.route)
+  const setSettingsSection = useUIStore((s) => s.setSettingsSection)
+  const toggleFloating = useUIStore((s) => s.toggleFloating)
+  const section: SettingsSection = route.type === 'settings' && route.section ? route.section : 'appearance'
+
+  const [version, setVersion] = useState('1.0.1')
+  const [newPreset, setNewPreset] = useState('')
+  const [newRuleKw, setNewRuleKw] = useState('')
+  const [newRuleCat, setNewRuleCat] = useState<TimeCategory>('focus')
+  const [newRuleScope, setNewRuleScope] = useState<'app' | 'title' | 'both'>('both')
   const [newBlockKw, setNewBlockKw] = useState('')
   const [newBlockScope, setNewBlockScope] = useState<BlockRule['scope']>('title')
-
-  const loadLocalSettings = useCallback(async () => {
-    const [savedPresets, savedBreak, savedGoal, savedGuard, savedInterval, savedRules] = await Promise.all([
-      getSetting<number[]>('focusPresets', [25, 50, 90]),
-      getSetting<number>('breakReminderMin', 45),
-      getSetting<number>('dailyFocusGoalMin', 120),
-      getSetting<boolean>('focusGuardEnabled', false),
-      getSetting<number>('focusGuardIntervalSec', DEFAULT_GUARD_INTERVAL_SEC),
-      getSetting<BlockRule[]>('focusGuardRules', DEFAULT_BLOCK_RULES),
-    ])
-    setPresets(savedPresets)
-    setBreakMin(Math.min(180, Math.max(10, Number(savedBreak) || 45)))
-    setDailyGoalMin(Math.min(1440, Math.max(10, Number(savedGoal) || 120)))
-    setGuardEnabled(savedGuard === true)
-    setGuardInterval(Math.min(30, Math.max(2, Math.round(Number(savedInterval) || DEFAULT_GUARD_INTERVAL_SEC))))
-    setBlockRules(sanitizeBlockRules(savedRules))
-  }, [])
+  const [confirmReset, setConfirmReset] = useState(false)
+  const isWin = /win/i.test(navigator.platform || navigator.userAgent)
 
   useEffect(() => {
-    void loadLocalSettings()
-    window.electronAPI?.getVersion?.().then(setVersion)
-    // 粗略判断平台：仅 Windows 支持活动窗口自动追踪
-    setIsWin(/win/i.test(navigator.platform || navigator.userAgent))
-  }, [loadLocalSettings])
+    window.electronAPI?.getVersion?.().then((v) => { if (v) setVersion(v) })
+  }, [])
 
-  useEffect(() => { setDraftRules(autoRules) }, [autoRules])
-
-  // 本地学习：只在数据/规则变化时计算，不进入渲染热路径
   const suggestions = useMemo(() => {
     const handled = new Set(dismissedRuleKeys)
     return learnRules(classifyCorrections).filter((rule) => {
       if (handled.has(learnedRuleKey(rule.keyword, rule.scope))) return false
-      // 已有同关键词同范围的规则时不重复建议（即使类别不同，交由用户自行调整）
-      return !autoRules.some((existing) => {
-        const scope = existing.scope ?? 'both'
-        return scope === rule.scope && existing.keyword.trim().toLowerCase() === rule.keyword.toLowerCase()
-      })
+      return !settings.autoRules.some(
+        (existing) => (existing.scope ?? 'both') === rule.scope && existing.keyword.trim().toLowerCase() === rule.keyword.toLowerCase(),
+      )
     })
-  }, [classifyCorrections, dismissedRuleKeys, autoRules])
+  }, [classifyCorrections, dismissedRuleKeys, settings.autoRules])
 
-  const save = async () => {
-    // 单个字段非法不能阻断其他设置的保存
-    const validPresets = presets.map((n) => Number(n)).filter((n) => n > 0 && n <= 240)
-    if (validPresets.length) {
-      await setSetting('focusPresets', validPresets)
-      setPresets(validPresets)
-    }
-    const safeBreak = Math.min(180, Math.max(10, Math.round(Number(breakMin) || 45)))
-    const safeGoal = Math.min(1440, Math.max(10, Math.round(Number(dailyGoalMin) || 120)))
-    const safeInterval = Math.min(30, Math.max(2, Math.round(Number(guardInterval) || DEFAULT_GUARD_INTERVAL_SEC)))
-    const safeRules = sanitizeBlockRules(blockRules)
-    setBreakMin(safeBreak)
-    setDailyGoalMin(safeGoal)
-    setGuardInterval(safeInterval)
-    setBlockRules(safeRules)
-
-    await Promise.all([
-      setSetting('breakReminderMin', safeBreak),
-      setSetting('dailyFocusGoalMin', safeGoal),
-      setSetting('focusGuardEnabled', guardEnabled),
-      setSetting('focusGuardIntervalSec', safeInterval),
-      setSetting('focusGuardRules', safeRules),
-    ])
-    onToast(validPresets.length ? '设置已保存' : '已保存其他设置；时长预设需至少保留一个有效值')
+  const addPreset = async () => {
+    const n = Math.round(Number(newPreset))
+    if (!Number.isFinite(n) || n < 1 || n > 240) return
+    if (settings.focusPresets.includes(n)) { setNewPreset(''); return }
+    const next = [...settings.focusPresets, n].sort((a, b) => a - b).slice(0, 6)
+    await updateSettings({ focusPresets: next })
+    setNewPreset('')
   }
 
-  const addRule = async () => {
-    const kw = newKw.trim()
+  const addAutoRule = async () => {
+    const kw = newRuleKw.trim()
     if (!kw) return
-    await setAutoRules([...draftRules, { id: makeRuleId(), keyword: kw, category: newCat, enabled: true }])
-    setNewKw('')
-    onToast('规则已添加')
+    const next: ClassifyRule[] = [
+      ...settings.autoRules,
+      { id: makeRuleId(), keyword: kw, category: newRuleCat, scope: newRuleScope, enabled: true },
+    ]
+    await updateSettings({ autoRules: next })
+    setNewRuleKw('')
+    showToast('已添加归类规则', { variant: 'success' })
   }
 
-  const patchRule = async (id: string, c: Partial<ClassifyRule>) => {
-    await setAutoRules(draftRules.map((r) => (r.id === id ? { ...r, ...c } : r)))
-  }
-
-  const removeRule = async (id: string) => {
-    await setAutoRules(draftRules.filter((r) => r.id !== id))
-  }
-
-  const addBlockRule = () => {
+  const addBlockRule = async () => {
     const kw = newBlockKw.trim()
     if (!kw) return
     const rule: BlockRule = { keyword: kw, scope: newBlockScope, enabled: true }
-    if (blockRules.some((r) => blockRuleKey(r) === blockRuleKey(rule))) {
-      onToast('该规则已存在')
+    if (settings.focusGuardRules.some((r) => blockRuleKey(r) === blockRuleKey(rule))) {
+      showToast('该屏蔽规则已存在', { variant: 'warning' })
       return
     }
-    setBlockRules([...blockRules, rule])
+    await updateSettings({ focusGuardRules: [...settings.focusGuardRules, rule] })
     setNewBlockKw('')
   }
 
-  const removeBlockRule = (idx: number) => {
-    setBlockRules(blockRules.filter((_, i) => i !== idx))
-  }
-
-  const doExport = async () => {
+  const doExportJson = async () => {
     const data = await exportBackup()
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -145,257 +129,692 @@ export default function SettingsPage({ onToast }: Props) {
     a.click()
     a.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    onToast('备份已导出')
+    showToast('JSON 备份已导出', { variant: 'success' })
   }
 
-  const doImport = async (file: File) => {
+  const doImportJson = async (file: File) => {
     try {
-      const data: unknown = JSON.parse(await file.text())
-      if (!validateBackup(data)) {
-        onToast('导入失败：不是有效的 TimeRecoder 备份文件')
+      const parsed: unknown = JSON.parse(await file.text())
+      if (!validateBackup(parsed)) {
+        showToast('不是有效的 TimeRecoder 备份文件', { variant: 'danger' })
         return
       }
-      await importBackup(data)
+      await importBackup(parsed)
       await loadAll()
-      await loadLocalSettings()
-      onToast('数据已恢复')
+      showToast('数据已成功恢复', { variant: 'success' })
     } catch {
-      onToast('导入失败：文件解析错误或数据损坏')
+      showToast('文件解析失败或备份已损坏', { variant: 'danger' })
     }
   }
 
   return (
-    <div className="page">
-      <div className="page-head">
+    <div className="page-container settings-page">
+      <div className="page-header">
         <div>
-          <div className="page-title">设置</div>
-          <div className="page-desc">调整专注习惯与自动追踪，管理本地数据</div>
+          <h1 className="page-title">设置</h1>
+          <p className="page-desc">所有偏好实时自动保存，数据仅保留在本机</p>
         </div>
       </div>
 
-      <div className="card card-pad" style={{ marginBottom: 20 }}>
-        <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Activity size={16} /> 自动活动追踪
-        </div>
-        <div className="card-sub" style={{ marginBottom: 6 }}>
-          后台定时读取当前应用名与窗口标题，按下方规则自动归类为时间记录（不记录键盘输入、不截图）
-        </div>
+      <div className="settings-layout">
+        <nav className="card settings-nav" aria-label="设置分组">
+          {SECTIONS.map((s) => {
+            const Icon = s.icon
+            return (
+              <button
+                key={s.id}
+                className={`settings-nav-btn ${section === s.id ? 'active' : ''}`}
+                onClick={() => setSettingsSection(s.id)}
+              >
+                <Icon size={15} />
+                <span>{s.label}</span>
+              </button>
+            )
+          })}
+        </nav>
 
-        <div className="auto-switch-row">
-          <div className="auto-switch-info">
-            <div style={{ fontWeight: 600, fontSize: 14 }}>
-              {autoEnabled ? '自动追踪已开启' : '自动追踪已关闭'}
-              {autoEnabled && <span className={`auto-dot ${autoCurrent ? 'live' : ''}`} style={{ marginLeft: 8, display: 'inline-block' }} />}
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--text-faint)', marginTop: 3 }}>
-              {!isWin
-                ? '当前系统暂不支持活动窗口读取（仅 Windows）'
-                : autoCurrent
-                  ? `正在记录：${autoCurrent.app} · ${CATEGORY_LABEL[autoCurrent.category]}`
-                  : '开启后按间隔采样前台窗口，专注时自动暂停'}
-            </div>
-          </div>
-          <button
-            className={`switch ${autoEnabled ? 'on' : ''}`}
-            disabled={!isWin}
-            onClick={async () => { await setAutoEnabled(!autoEnabled); onToast(autoEnabled ? '自动追踪已关闭' : '自动追踪已开启') }}
-            aria-label="切换自动追踪"
-          >
-            <span className="switch-knob" />
-          </button>
-        </div>
-
-        <div className="row" style={{ margin: '16px 0' }}>
-          <div className="field">
-            <label>采样间隔（秒）</label>
-            <input className="input" type="number" min="10" max="600" value={autoIntervalSec}
-              onChange={(e) => setAutoIntervalSec(Number(e.target.value))} />
-          </div>
-          <div className="field">
-            <label>最短记录时长（秒）</label>
-            <input className="input" type="number" min="10" max="600" value={autoMinSec}
-              onChange={(e) => setAutoMinSec(Number(e.target.value))} />
-            <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>不足此时长的临时切换不入库，减少噪音</span>
-          </div>
-        </div>
-
-        <div className="rule-head">
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 13 }}>归类规则</div>
-            <div className="card-sub">按顺序匹配，命中关键词即归入对应类别（应用名或标题包含即可）</div>
-          </div>
-        </div>
-        <div className="rule-list">
-          {draftRules.map((r) => (
-            <div className={`rule-row ${r.enabled ? '' : 'off'}`} key={r.id}>
-              <input type="checkbox" checked={r.enabled} onChange={(e) => patchRule(r.id, { enabled: e.target.checked })} />
-              <input className="input" value={r.keyword} placeholder="关键词，如 cursor / 钉钉"
-                onChange={(e) => patchRule(r.id, { keyword: e.target.value })} />
-              <select className="select" value={r.category} onChange={(e) => patchRule(r.id, { category: e.target.value as TimeCategory })}>
-                {CATS.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
-              </select>
-              {r.learned && <span className="learned-badge" title="来自本地学习建议">已学习</span>}
-              <button className="icon-btn" title="删除规则" onClick={() => removeRule(r.id)}><Trash2 size={15} /></button>
-            </div>
-          ))}
-          {!draftRules.length && <div className="empty" style={{ padding: 20 }}>暂无规则</div>}
-        </div>
-        <div className="rule-add">
-          <input className="input" value={newKw} placeholder="新关键词，如 figma" onChange={(e) => setNewKw(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') addRule() }} />
-          <select className="select" value={newCat} onChange={(e) => setNewCat(e.target.value as TimeCategory)}>
-            {CATS.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
-          </select>
-          <button className="btn sm" onClick={addRule}><Plus size={14} style={{ marginRight: 4 }} />添加</button>
-        </div>
-      </div>
-
-      <div className="card card-pad" style={{ marginBottom: 20 }}>
-        <div className="smart-head">
-          <div>
-            <div className="smart-head-title"><Sparkles size={16} /> 智能归类建议</div>
-            <div className="card-sub" style={{ marginTop: 4 }}>
-              纯本地学习你的修正习惯，不联网、不调用外部 AI；采纳后才会生效
-            </div>
-          </div>
-          <span className="smart-count">已记录 {classifyCorrections.length} 次修正</span>
-        </div>
-        {suggestions.length === 0 ? (
-          <EmptyState
-            icon={Sparkles}
-            title="还没有足够的学习样本"
-            hint="在时间统计里手动修改自动记录的分类，系统会学习你的习惯；同一偏好修正 2 次后会出现建议"
-          />
-        ) : (
-          <div className="smart-list">
-            {suggestions.map((rule) => (
-              <div className="smart-item" key={learnedRuleKey(rule.keyword, rule.scope)}>
-                <div className="smart-item-main">
-                  <div className="smart-kw">
-                    {rule.keyword}
-                    <span className="smart-scope">
-                      {rule.scope === 'app' ? '进程名' : rule.scope === 'title' ? '窗口标题' : '两者'}
-                    </span>
-                  </div>
-                  <div className="smart-meta">
-                    建议归入 <b>{CATEGORY_LABEL[rule.category]}</b> · 命中 {rule.hits} 次 · 置信度{' '}
-                    <span className="smart-confidence">{Math.round(rule.confidence * 100)}%</span>
-                  </div>
-                  {rule.sampleTitle && (
-                    <div className="smart-sample" title={rule.sampleTitle}>样例：{rule.sampleTitle}</div>
-                  )}
-                </div>
-                <div className="smart-actions">
-                  <button className="btn sm" onClick={async () => { await adoptLearnedRule(rule); onToast('已采纳，规则优先生效') }}>采纳</button>
-                  <button className="btn ghost sm" onClick={async () => { await dismissLearnedRule(rule); onToast('已忽略这条建议') }}>忽略</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="card card-pad" style={{ marginBottom: 20 }}>
-        <div className="card-title">专注设置</div>
-        <div className="card-sub" style={{ marginBottom: 18 }}>设置常用的专注时长预设</div>
-        <div className="field" style={{ marginBottom: 16 }}>
-          <label>时长预设（分钟，用逗号分隔，最多 4 个）</label>
-          <input className="input" value={presets.join(', ')}
-            onChange={(e) => setPresets(e.target.value.split(/[,，]/).map((s) => parseInt(s.trim()) || 0).filter(Boolean).slice(0, 4))} />
-        </div>
-        <div className="field" style={{ marginBottom: 18 }}>
-          <label>久坐提醒间隔（分钟）</label>
-          <input className="input" type="number" min="10" max="180" value={breakMin} onChange={(e) => setBreakMin(Number(e.target.value))} />
-        </div>
-        <div className="field" style={{ marginBottom: 18 }}>
-          <label>每日专注目标（分钟）</label>
-          <input className="input" type="number" min="10" max="1440" value={dailyGoalMin}
-            onChange={(e) => setDailyGoalMin(Number(e.target.value))} />
-          <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>专注页「今日目标」进度按此目标计算</span>
-        </div>
-
-        {/* 专注守护：非侵入式干扰提醒 */}
-        <div className="guard-section">
-          <div className="guard-head">
-            <div className="guard-head-title">
-              <ShieldCheck size={16} style={{ color: 'var(--accent)' }} />
+        <div className="settings-panel">
+          {section === 'appearance' && (
+            <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div>
-                <div className="guard-title">专注守护</div>
-                <div className="guard-sub">专注时检测干扰窗口，及时提醒你回到任务（不强制拦截）</div>
+                <div className="card-title">主题模式</div>
+                <div className="card-sub">深色适合长时间专注，浅色适合明亮办公环境</div>
+                <div className="theme-cards" style={{ marginTop: 12 }}>
+                  <button
+                    className={`theme-card ${settings.theme === 'dark' ? 'active' : ''}`}
+                    onClick={() => void updateSettings({ theme: 'dark' })}
+                  >
+                    <Moon size={18} />
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>深色模式</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-faint)' }}>纯中性石墨毛玻璃 · 暮色自然光影</div>
+                    </div>
+                  </button>
+                  <button
+                    className={`theme-card ${settings.theme === 'light' ? 'active' : ''}`}
+                    onClick={() => void updateSettings({ theme: 'light' })}
+                  >
+                    <Sun size={18} />
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>浅色模式</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-faint)' }}>纯白无色毛玻璃 · 晨雾日光折射</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="card-title">强调色</div>
+                <div className="card-sub">用于进度指示、聚焦强调与当前激活态</div>
+                <div className="accent-grid" style={{ marginTop: 12 }}>
+                  {ACCENTS.map((a) => (
+                    <button
+                      key={a.id}
+                      className={`accent-swatch ${settings.accent === a.id ? 'active' : ''}`}
+                      onClick={() => void updateSettings({ accent: a.id })}
+                    >
+                      <span className="accent-dot" style={{ background: a.swatch }} />
+                      <span>{a.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">互动微光粒子与液态光影</div>
+                  <div className="setting-row-desc">开启鼠标互动光学微尘、点击水波涟漪与玻璃镜面追光，专注中自动放缓</div>
+                </div>
+                <button
+                  className={`switch ${settings.enableParticles ? 'on' : ''}`}
+                  aria-label="切换互动微光粒子与液态光影"
+                  onClick={() => void updateSettings({ enableParticles: !settings.enableParticles })}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">磨砂玻璃模糊强度</div>
+                  <div className="setting-row-desc">深度毛玻璃呈现更柔和的光学折射，标准强度更省 GPU</div>
+                </div>
+                <div className="segmented">
+                  <button
+                    className={settings.glassIntensity === 'standard' ? 'active' : ''}
+                    onClick={() => void updateSettings({ glassIntensity: 'standard' })}
+                  >
+                    标准
+                  </button>
+                  <button
+                    className={settings.glassIntensity === 'high' ? 'active' : ''}
+                    onClick={() => void updateSettings({ glassIntensity: 'high' })}
+                  >
+                    深度毛玻璃
+                  </button>
+                </div>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">桌面悬浮窗样式</div>
+                  <div className="setting-row-desc">极简置顶计时胶囊：实时环绕进度边，点击展开快捷控制菜单，拖拽自由定位</div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div className="segmented compact">
+                    {([
+                      ['timer', '专注计时'],
+                      ['work-hours', '今日工时'],
+                      ['expanded', '双显扩展'],
+                      ['minimal', '极简'],
+                    ] as const).map(([id, label]) => (
+                      <button
+                        key={id}
+                        className={settings.floatingWidgetStyle === id ? 'active' : ''}
+                        onClick={() => void updateSettings({ floatingWidgetStyle: id })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button className="btn ghost sm" onClick={() => void toggleFloating()}>
+                    切换悬浮窗
+                  </button>
+                </div>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">悬停自动收起</div>
+                  <div className="setting-row-desc">鼠标移入悬浮胶囊时自动折叠为 44px 极简圆徽，减少视线干扰</div>
+                </div>
+                <button
+                  className={`switch ${settings.floatingAutoHide ? 'on' : ''}`}
+                  aria-label="切换悬停自动收起"
+                  onClick={() => void updateSettings({ floatingAutoHide: !settings.floatingAutoHide })}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">客户报告货币符号</div>
+                  <div className="setting-row-desc">用于按小时费率核算预计费用</div>
+                </div>
+                <input
+                  className="input sm"
+                  style={{ width: 80, textAlign: 'center' }}
+                  value={settings.currencySymbol}
+                  onChange={(e) => void updateSettings({ currencySymbol: e.target.value })}
+                />
               </div>
             </div>
-            <button className={`switch ${guardEnabled ? 'on' : ''}`}
-              aria-label="专注守护开关" onClick={() => setGuardEnabled(!guardEnabled)}>
-              <span className="switch-knob" />
-            </button>
-          </div>
+          )}
 
-          <div className="guard-interval">
-            <label>检测间隔（秒）</label>
-            <input className="input" type="number" min="2" max="30" value={guardInterval}
-              onChange={(e) => setGuardInterval(Number(e.target.value))} />
-          </div>
+          {section === 'focus' && (
+            <>
+              <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div>
+                  <div className="card-title">专注预设时长</div>
+                  <div className="card-sub">点击标签可移除，最多保留 6 个常用时长</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12, alignItems: 'center' }}>
+                    {settings.focusPresets.map((m) => (
+                      <button
+                        key={m}
+                        className="chip active"
+                        title="点击移除"
+                        onClick={() => {
+                          if (settings.focusPresets.length <= 1) return
+                          void updateSettings({ focusPresets: settings.focusPresets.filter((x) => x !== m) })
+                        }}
+                      >
+                        {m} 分钟 {settings.focusPresets.length > 1 ? '×' : ''}
+                      </button>
+                    ))}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input
+                        className="input sm"
+                        style={{ width: 86 }}
+                        type="number"
+                        min="1"
+                        max="240"
+                        placeholder="新增(分)"
+                        value={newPreset}
+                        onChange={(e) => setNewPreset(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') void addPreset() }}
+                      />
+                      <button className="btn ghost sm" onClick={() => void addPreset()}><Plus size={14} /></button>
+                    </div>
+                  </div>
+                </div>
 
-          <div className="guard-rules">
-            <div className="guard-rules-label">屏蔽关键词</div>
-            {blockRules.length === 0 ? (
-              <div className="guard-empty">还没有规则，添加后会开始检测</div>
-            ) : blockRules.map((r, i) => (
-              <div className="guard-rule-row" key={blockRuleKey(r)}>
-                <input type="checkbox" checked={r.enabled}
-                  onChange={(e) => setBlockRules(blockRules.map((x, j) => j === i ? { ...x, enabled: e.target.checked } : x))} />
-                <span className="guard-kw">{r.keyword}</span>
-                <span className="guard-scope">
-                  {r.scope === 'app' ? '进程名' : r.scope === 'title' ? '窗口标题' : '两者'}
-                </span>
-                <button className="guard-del" onClick={() => removeBlockRule(i)} title="删除"><Trash2 size={14} /></button>
+                <div className="field-row-3">
+                  <div className="field">
+                    <label>每日专注目标(分)</label>
+                    <input className="input sm" type="number" min="10" max="1440" value={settings.dailyFocusGoalMin}
+                      onChange={(e) => void updateSettings({ dailyFocusGoalMin: Number(e.target.value) })} />
+                  </div>
+                  <div className="field">
+                    <label>短休息(分)</label>
+                    <input className="input sm" type="number" min="1" max="60" value={settings.shortBreakMin}
+                      onChange={(e) => void updateSettings({ shortBreakMin: Number(e.target.value) })} />
+                  </div>
+                  <div className="field">
+                    <label>长休息(分)</label>
+                    <input className="input sm" type="number" min="5" max="90" value={settings.longBreakMin}
+                      onChange={(e) => void updateSettings({ longBreakMin: Number(e.target.value) })} />
+                  </div>
+                </div>
+
+                <div className="field-row">
+                  <div className="field">
+                    <label>每几轮后进入长休息</label>
+                    <input className="input sm" type="number" min="2" max="10" value={settings.longBreakEvery}
+                      onChange={(e) => void updateSettings({ longBreakEvery: Number(e.target.value) })} />
+                  </div>
+                  <div className="field">
+                    <label>久坐提醒间隔(分)</label>
+                    <input className="input sm" type="number" min="10" max="180" value={settings.breakReminderMin}
+                      onChange={(e) => void updateSettings({ breakReminderMin: Number(e.target.value) })} />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="setting-row">
+                    <div>
+                      <div className="setting-row-title">完成提示音</div>
+                      <div className="setting-row-desc">Web Audio 柔和泛音钟声，无需音频文件</div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <button className="btn ghost sm" onClick={() => playCompletionChime('focus')}>
+                        <Volume2 size={13} />试听
+                      </button>
+                      <button
+                        className={`switch ${settings.playCompletionSound ? 'on' : ''}`}
+                        onClick={() => void updateSettings({ playCompletionSound: !settings.playCompletionSound })}
+                      >
+                        <span className="switch-knob" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="setting-row">
+                    <div>
+                      <div className="setting-row-title">专注完成后自动完成任务</div>
+                      <div className="setting-row-desc">关闭时会在完成后提供一键「标记任务完成」按钮</div>
+                    </div>
+                    <button
+                      className={`switch ${settings.autoCompleteTaskOnFocus ? 'on' : ''}`}
+                      onClick={() => void updateSettings({ autoCompleteTaskOnFocus: !settings.autoCompleteTaskOnFocus })}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+                  <div className="setting-row">
+                    <div>
+                      <div className="setting-row-title">专注结束后自动进入休息</div>
+                      <div className="setting-row-desc">番茄钟正常到点后自动开始短休或长休倒计时</div>
+                    </div>
+                    <button
+                      className={`switch ${settings.autoStartBreak ? 'on' : ''}`}
+                      onClick={() => void updateSettings({ autoStartBreak: !settings.autoStartBreak })}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+                </div>
               </div>
-            ))}
-            <div className="rule-add">
-              <input className="input" placeholder="关键词，如 微博 / youtube" value={newBlockKw}
-                onChange={(e) => setNewBlockKw(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') addBlockRule() }} />
-              <select className="select" value={newBlockScope}
-                onChange={(e) => setNewBlockScope(e.target.value as BlockRule['scope'])}>
-                <option value="title">窗口标题</option>
-                <option value="app">进程名</option>
-                <option value="both">两者</option>
-              </select>
-              <button className="btn ghost" onClick={addBlockRule}><Plus size={14} /></button>
+
+              <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div>
+                    <div className="card-title"><ShieldCheck size={16} style={{ color: 'var(--accent)' }} />专注守护</div>
+                    <div className="card-sub">非侵入式干扰提醒：命中关键词时弹窗提示，不强制拦截</div>
+                  </div>
+                  <button
+                    className={`switch ${settings.focusGuardEnabled ? 'on' : ''}`}
+                    onClick={() => void updateSettings({ focusGuardEnabled: !settings.focusGuardEnabled })}
+                  >
+                    <span className="switch-knob" />
+                  </button>
+                </div>
+
+                <div className="field" style={{ maxWidth: 180 }}>
+                  <label>检测间隔（秒）</label>
+                  <input className="input sm" type="number" min="2" max="30" value={settings.focusGuardIntervalSec}
+                    onChange={(e) => void updateSettings({ focusGuardIntervalSec: Number(e.target.value) })} />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {settings.focusGuardRules.map((r, i) => (
+                    <div key={blockRuleKey(r)} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' }}>
+                      <input
+                        type="checkbox"
+                        checked={r.enabled}
+                        onChange={(e) => {
+                          const next = settings.focusGuardRules.map((x, j) => (j === i ? { ...x, enabled: e.target.checked } : x))
+                          void updateSettings({ focusGuardRules: next })
+                        }}
+                      />
+                      <span style={{ flex: 1, fontSize: 13 }}>{r.keyword}</span>
+                      <span className="badge">{r.scope === 'app' ? '进程名' : r.scope === 'title' ? '窗口标题' : '两者'}</span>
+                      <button
+                        className="icon-btn sm danger"
+                        onClick={() => void updateSettings({ focusGuardRules: settings.focusGuardRules.filter((_, j) => j !== i) })}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                    <input
+                      className="input sm"
+                      placeholder="屏蔽关键词，如 微博 / youtube"
+                      value={newBlockKw}
+                      onChange={(e) => setNewBlockKw(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') void addBlockRule() }}
+                    />
+                    <select className="select sm" style={{ width: 110 }} value={newBlockScope} onChange={(e) => setNewBlockScope(e.target.value as BlockRule['scope'])}>
+                      <option value="title">窗口标题</option>
+                      <option value="app">进程名</option>
+                      <option value="both">两者</option>
+                    </select>
+                    <button className="btn sm" onClick={() => void addBlockRule()}><Plus size={14} />添加</button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {section === 'tracking' && (
+            <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div>
+                  <div className="card-title"><Activity size={16} style={{ color: 'var(--accent)' }} />自动活动追踪</div>
+                  <div className="card-sub">
+                    {!isWin
+                      ? '当前系统暂不支持前台窗口采集（仅 Windows）'
+                      : autoIdle
+                        ? '检测到长时间无操作，已自动暂停采集'
+                        : autoCurrent
+                          ? `正在追踪：${autoCurrent.app} · ${CATEGORY_LABEL[autoCurrent.category]}`
+                          : '后台常驻低开销采样，专注期间与锁屏时自动结算暂停'}
+                  </div>
+                </div>
+                <button
+                  className={`switch ${settings.autoEnabled ? 'on' : ''}`}
+                  disabled={!isWin}
+                  onClick={async () => {
+                    await updateSettings({ autoEnabled: !settings.autoEnabled })
+                    showToast(!settings.autoEnabled ? '自动追踪已开启' : '自动追踪已关闭')
+                  }}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="field-row-3">
+                <div className="field">
+                  <label>采样间隔(秒)</label>
+                  <input className="input sm" type="number" min="10" max="600" value={settings.autoIntervalSec}
+                    onChange={(e) => void updateSettings({ autoIntervalSec: Number(e.target.value) })} />
+                </div>
+                <div className="field">
+                  <label>最短记录(秒)</label>
+                  <input className="input sm" type="number" min="10" max="600" value={settings.autoMinSec}
+                    onChange={(e) => void updateSettings({ autoMinSec: Number(e.target.value) })} />
+                </div>
+                <div className="field">
+                  <label>无操作暂停(秒)</label>
+                  <input className="input sm" type="number" min="0" max="3600" value={settings.autoIdlePauseSec}
+                    onChange={(e) => void updateSettings({ autoIdlePauseSec: Number(e.target.value) })} />
+                  <span className="field-hint">0 为关闭 AFK 检测</span>
+                </div>
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <div>
+                    <div style={{ fontSize: 13.5, fontWeight: 600 }}>归类规则</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-faint)' }}>按顺序匹配，越靠前优先级越高</div>
+                  </div>
+                  <button
+                    className="btn ghost sm"
+                    onClick={() => void updateSettings({ autoRules: DEFAULT_AUTO_RULES.map((r) => ({ ...r })) })}
+                  >
+                    <RotateCcw size={13} />恢复默认
+                  </button>
+                </div>
+
+                <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4, marginRight: -12, paddingRight: 4 }}>
+                  {settings.autoRules.map((r) => (
+                    <div className={`rule-row ${r.enabled ? '' : 'off'}`} key={r.id}>
+                      <input
+                        type="checkbox"
+                        checked={r.enabled}
+                        onChange={(e) => void updateSettings({
+                          autoRules: settings.autoRules.map((x) => (x.id === r.id ? { ...x, enabled: e.target.checked } : x)),
+                        })}
+                      />
+                      <input
+                        className="input sm"
+                        value={r.keyword}
+                        onChange={(e) => void updateSettings({
+                          autoRules: settings.autoRules.map((x) => (x.id === r.id ? { ...x, keyword: e.target.value } : x)),
+                        })}
+                      />
+                      <select
+                        className="select sm"
+                        value={r.scope ?? 'both'}
+                        onChange={(e) => void updateSettings({
+                          autoRules: settings.autoRules.map((x) => (x.id === r.id ? { ...x, scope: e.target.value as 'app' | 'title' | 'both' } : x)),
+                        })}
+                      >
+                        <option value="app">进程名</option>
+                        <option value="title">窗口标题</option>
+                        <option value="both">两者</option>
+                      </select>
+                      <select
+                        className="select sm"
+                        value={r.category}
+                        onChange={(e) => void updateSettings({
+                          autoRules: settings.autoRules.map((x) => (x.id === r.id ? { ...x, category: e.target.value as TimeCategory } : x)),
+                        })}
+                      >
+                        {CATEGORY_LIST.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+                      </select>
+                      <button
+                        className="icon-btn sm danger"
+                        onClick={() => void updateSettings({ autoRules: settings.autoRules.filter((x) => x.id !== r.id) })}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rule-add-row">
+                  <input className="input sm" placeholder="新关键词，如 figma" value={newRuleKw}
+                    onChange={(e) => setNewRuleKw(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') void addAutoRule() }} />
+                  <select className="select sm" value={newRuleScope} onChange={(e) => setNewRuleScope(e.target.value as 'app' | 'title' | 'both')}>
+                    <option value="both">两者</option>
+                    <option value="app">进程名</option>
+                    <option value="title">窗口标题</option>
+                  </select>
+                  <select className="select sm" value={newRuleCat} onChange={(e) => setNewRuleCat(e.target.value as TimeCategory)}>
+                    {CATEGORY_LIST.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+                  </select>
+                  <button className="btn sm" onClick={() => void addAutoRule()}><Plus size={14} />添加</button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          )}
 
-        <button className="btn" onClick={save}><Save size={15} style={{ marginRight: 6 }} />保存设置</button>
+          {section === 'smart' && (
+            <div className="card card-pad">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                <div>
+                  <div className="card-title"><SlidersHorizontal size={16} style={{ color: 'var(--accent)' }} />智能归类学习</div>
+                  <div className="card-sub">纯本地统计你在时间明细中修正自动记录分类的偏好，零联网</div>
+                </div>
+                <span className="badge">已记录 {classifyCorrections.length} 次修正</span>
+              </div>
+
+              {suggestions.length === 0 ? (
+                <EmptyState
+                  icon={SlidersHorizontal}
+                  title="暂无待确认建议"
+                  hint="在「分析与报告 → 时间明细」中直接修改自动记录的分类，同一偏好出现 2 次后会自动生成建议"
+                />
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {suggestions.map((rule) => (
+                    <div
+                      key={learnedRuleKey(rule.keyword, rule.scope)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        padding: 12,
+                        borderRadius: 10,
+                        background: 'var(--surface-2)',
+                        border: '1px solid var(--border-soft)',
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                          <span>{rule.keyword}</span>
+                          <span className="badge">{rule.scope === 'app' ? '进程名' : rule.scope === 'title' ? '窗口标题' : '两者'}</span>
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--text-faint)', marginTop: 3 }}>
+                          建议归入 <strong>{CATEGORY_LABEL[rule.category]}</strong> · 命中 {rule.hits} 次 · 置信度 {Math.round(rule.confidence * 100)}%
+                        </div>
+                        <div className="progress-track thin" style={{ marginTop: 6, maxWidth: 200 }}>
+                          <div className="progress-fill" style={{ width: `${Math.round(rule.confidence * 100)}%` }} />
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button className="btn sm" onClick={async () => { await adoptLearnedRule(rule); showToast('已采纳，优先生效', { variant: 'success' }) }}>采纳</button>
+                        <button className="btn ghost sm" onClick={async () => { await dismissLearnedRule(rule); showToast('已忽略') }}>忽略</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {section === 'obsidian' && <ObsidianSettings />}
+
+          {section === 'shortcuts' && (
+            <div className="card card-pad">
+              <div className="card-title" style={{ marginBottom: 14 }}>快捷键一览</div>
+              <div className="shortcut-grid">
+              {([
+                ['打开命令面板 / 快速搜索', ['Ctrl', 'K']],
+                ['切换到专注工作台', ['Ctrl', '1']],
+                ['切换到日程安排', ['Ctrl', '2']],
+                ['切换到待办任务', ['Ctrl', '3']],
+                ['切换到分析与报告', ['Ctrl', '4']],
+                ['打开设置', ['Ctrl', ',']],
+                ['开始 / 暂停 / 继续专注（专注页）', ['Space']],
+                ['打开 / 关闭独立玻璃悬浮窗', ['Ctrl', 'Shift', 'M']],
+                ['全局开始 / 结束专注', ['Ctrl', 'Shift', 'F']],
+                ['全局显示 / 隐藏窗口', ['Ctrl', 'Shift', 'D']],
+                ['打开快捷键速查', ['?']],
+              ] as [string, string[]][]).map(([label, keys]) => (
+                <div className="shortcut-row" key={label}>
+                  <span>{label}</span>
+                  <span style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                    {keys.map((k) => <kbd className="kbd" key={k}>{k}</kbd>)}
+                  </span>
+                </div>
+              ))}
+              </div>
+            </div>
+          )}
+
+          {section === 'data' && (
+            <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div>
+                <div className="card-title">数据备份与导出</div>
+                <div className="card-sub">所有业务数据默认保存在本机 IndexedDB，兼容 v1 与 v2 JSON 备份</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+                  <button className="btn" onClick={() => void doExportJson()}>
+                    <Download size={14} />导出 JSON 备份
+                  </button>
+                  <label className="btn ghost" style={{ cursor: 'pointer' }}>
+                    <Upload size={14} />导入 JSON 备份
+                    <input
+                      type="file"
+                      accept="application/json"
+                      hidden
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        if (f) void doImportJson(f)
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
+                  <button
+                    className="btn ghost"
+                    onClick={async () => {
+                      if (!entries.length) { showToast('暂无时间记录可导出', { variant: 'warning' }); return }
+                      await exportReport({
+                        kind: 'csv',
+                        csv: entriesToCsv(entries, projects, tasks),
+                        fileBase: `timerecoder-all-entries-${new Date().toISOString().slice(0, 10)}`,
+                      })
+                      showToast('全部记录已导出为 CSV', { variant: 'success' })
+                    }}
+                  >
+                    <Download size={14} />导出全部 CSV
+                  </button>
+                </div>
+              </div>
+
+              <div className="focus-divider" />
+
+              <div>
+                <div className="card-title">体验与维护</div>
+                <div className="card-sub">首次使用可一键载入近 14 天的模拟项目、任务与专注记录体验完整图表</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+                  <button
+                    className="btn subtle"
+                    onClick={async () => {
+                      await seedDemoData()
+                      showToast('已载入近 14 天体验数据', { variant: 'success' })
+                    }}
+                  >
+                    <Database size={14} />载入体验数据
+                  </button>
+                  <button className="btn danger" onClick={() => setConfirmReset(true)}>
+                    <Trash2 size={14} />清空全部数据
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'about' && (
+            <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <img
+                  src={appIcon}
+                  alt="TimeRecoder"
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 11,
+                    display: 'block',
+                    boxShadow: '0 0 0 0.5px var(--border-strong), 0 4px 14px -2px rgba(0, 0, 0, 0.24)',
+                    flexShrink: 0,
+                  }}
+                />
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-strong)' }}>TimeRecoder</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-faint)' }}>版本 v{version} · 本地优先桌面时间工作站</div>
+                </div>
+              </div>
+              <div style={{ fontSize: 13.5, color: 'var(--text-sub)', lineHeight: 1.8 }}>
+                <div>专注、排程、任务、复盘一体闭环。</div>
+                <div>技术栈：Electron · React 18 · TypeScript · Zustand · Dexie · Recharts · Web Audio API</div>
+                <div style={{ color: 'var(--text-faint)', marginTop: 6 }}>
+                  隐私声明：所有数据仅存储在本机，零云端上传、零外部追踪脚本、零第三方 API 依赖。
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
-      <ObsidianSettings onToast={onToast} />
-
-      <div className="card card-pad" style={{ marginBottom: 20 }}>
-        <div className="card-title">数据管理</div>
-        <div className="card-sub" style={{ marginBottom: 18 }}>所有数据默认保存在本机浏览器数据库中，不上传任何服务器</div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <button className="btn ghost" onClick={doExport}><Download size={15} style={{ marginRight: 6 }} />导出备份（JSON）</button>
-          <label className="btn ghost" style={{ display: 'inline-flex', alignItems: 'center' }}>
-            <Upload size={15} style={{ marginRight: 6 }} />导入备份
-            <input type="file" accept="application/json" hidden onChange={(e) => {
-              const f = e.target.files?.[0]
-              if (f) doImport(f)
-              e.target.value = ''
-            }} />
-          </label>
-        </div>
-      </div>
-
-      <div className="card card-pad">
-        <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}><Info size={16} /> 关于</div>
-        <div style={{ fontSize: 13, color: 'var(--text-sub)', lineHeight: 1.9, marginTop: 10 }}>
-          <div><strong>TimeRecoder</strong> v{version || '0.1.0'}</div>
-          <div>技术栈：Electron + React + TypeScript + Dexie + Recharts</div>
-          <div>功能：专注模式、日程安排、待办任务、时间统计、自动活动追踪、本地智能归类、数据备份</div>
-          <div style={{ color: 'var(--text-faint)', marginTop: 8 }}>后续规划：跨设备同步（暂未开放）</div>
-        </div>
-      </div>
+      {confirmReset && (
+        <Modal
+          title="确认清空全部数据？"
+          onClose={() => setConfirmReset(false)}
+          footer={
+            <>
+              <button className="btn ghost" onClick={() => setConfirmReset(false)}>取消</button>
+              <button
+                className="btn danger"
+                onClick={async () => {
+                  await resetAllData()
+                  setConfirmReset(false)
+                  showToast('已清空所有本地数据', { variant: 'info' })
+                }}
+              >
+                确认清空
+              </button>
+            </>
+          }
+        >
+          <p style={{ fontSize: 13.5, color: 'var(--text-sub)', lineHeight: 1.65 }}>
+            此操作将永久删除本机所有项目、任务、日程、时间记录与自定义设置。建议先导出一份 JSON 备份。
+          </p>
+        </Modal>
+      )}
     </div>
   )
 }

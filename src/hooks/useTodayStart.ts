@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-/** 本地今天 00:00 的时间戳；跨零点后自动刷新，避免长时间挂机沿用昨天的“今日”范围。 */
+/** 本地今天 00:00 的时间戳；跨零点后自动刷新 */
 export function useTodayStart(intervalMs = 30_000): number {
   const [state, setState] = useState(() => {
     const d = new Date()
@@ -13,7 +13,7 @@ export function useTodayStart(intervalMs = 30_000): number {
       const d = new Date()
       d.setHours(0, 0, 0, 0)
       const key = d.toDateString()
-      setState((prev) => prev.key === key ? prev : { key, start: d.getTime() })
+      setState((prev) => (prev.key === key ? prev : { key, start: d.getTime() }))
     }, intervalMs)
     return () => window.clearInterval(timer)
   }, [intervalMs])
