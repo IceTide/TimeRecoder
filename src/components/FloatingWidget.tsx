@@ -472,12 +472,33 @@ function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inAppPos, 
               {upcoming.isLive ? '正在进行' : `${upcoming.minsUntil} 分钟后开始`}
             </div>
           </div>
-          <button
-            className="rize-upcoming-cta"
-            onClick={() => onCmd({ type: 'start', taskId: upcoming.taskId, plannedMin: state.defaultMin })}
-          >
-            专注
-          </button>
+          {upcoming.type === 'break' ? (
+            <button
+              className="rize-upcoming-cta"
+              onClick={() => {
+                onCmd({ type: 'start-break', kind: 'short' })
+                setDismissedEventId(upcoming.id)
+              }}
+            >
+              休息
+            </button>
+          ) : upcoming.type !== 'meeting' ? (
+            <button
+              className="rize-upcoming-cta tabular"
+              onClick={() => {
+                onCmd({
+                  type: 'start',
+                  taskId: upcoming.taskId,
+                  projectId: upcoming.projectId,
+                  plannedMin: upcoming.plannedMin || state.defaultMin,
+                  label: upcoming.taskId === undefined ? upcoming.title : undefined,
+                })
+                setDismissedEventId(upcoming.id)
+              }}
+            >
+              专注 {upcoming.plannedMin || state.defaultMin}m
+            </button>
+          ) : null}
           <button
             className="rize-upcoming-dismiss"
             aria-label="忽略日程提醒"
@@ -630,7 +651,7 @@ export function StandaloneFloatingWidget() {
         todaySessions: 2,
         widgetStyle,
         upcomingEvent: params.get('upcoming') === '1'
-          ? { id: 1, title: '客户 A 周中同步会', startAt: Date.now() + 300_000, minsUntil: 5, isLive: false, color: '#2997FF' }
+          ? { id: 1, title: '客户 A 周中同步会', type: 'meeting', plannedMin: 60, startAt: Date.now() + 300_000, minsUntil: 5, isLive: false, color: '#4A8796' }
           : null,
       }
     }
@@ -686,6 +707,7 @@ export default function FloatingWidget({ standalone = false }: { standalone?: bo
   const resumeFocus = useStore((s) => s.resumeFocus)
   const extendFocus = useStore((s) => s.extendFocus)
   const finishFocus = useStore((s) => s.finishFocus)
+  const startBreak = useStore((s) => s.startBreak)
   const skipBreak = useStore((s) => s.skipBreak)
   const updateSettings = useStore((s) => s.updateSettings)
 
@@ -711,10 +733,21 @@ export default function FloatingWidget({ standalone = false }: { standalone?: bo
     if (cmd.type === 'start') {
       const min = cmd.plannedMin ?? (settings.focusPresets[0] || 25)
       if (!useStore.getState().focus) {
-        void startFocus({ mode: 'countdown', plannedMin: min, taskId: cmd.taskId })
+        void startFocus({
+          mode: 'countdown',
+          plannedMin: min,
+          taskId: cmd.taskId,
+          projectId: cmd.projectId,
+          customLabel: cmd.label,
+        })
         showToast(`已开始 ${min} 分钟专注`, { variant: 'success' })
       } else {
         navigate({ type: 'focus' })
+      }
+    } else if (cmd.type === 'start-break') {
+      if (!useStore.getState().focus && !useStore.getState().breakTimer) {
+        startBreak(cmd.kind ?? 'short')
+        showToast('已开始休息', { variant: 'info' })
       }
     } else if (cmd.type === 'pause') pauseFocus()
     else if (cmd.type === 'resume') resumeFocus()

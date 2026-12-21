@@ -136,11 +136,14 @@ export type FloatingWidgetStyle = 'timer' | 'work-hours' | 'expanded' | 'minimal
 export interface FloatingUpcomingEvent {
   id: number
   title: string
+  type: EventType
+  plannedMin: number
   startAt: number
   minsUntil: number
   isLive: boolean
   color: string
   taskId?: number
+  projectId?: number
 }
 
 export interface FloatingStatePayload {
@@ -169,7 +172,8 @@ export interface FloatingStatePayload {
 }
 
 export type FloatingCommand =
-  | { type: 'start'; plannedMin?: number; taskId?: number }
+  | { type: 'start'; plannedMin?: number; taskId?: number; projectId?: number; label?: string }
+  | { type: 'start-break'; kind?: 'short' | 'long' }
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'extend'; minutes: number }
@@ -198,6 +202,8 @@ export interface AppSettings {
   playCompletionSound: boolean
   autoStartBreak: boolean
   autoPlayAmbientOnFocus: boolean
+  scheduleReminderEnabled: boolean
+  autoStartScheduleFocus: boolean
   focusGuardEnabled: boolean
   focusGuardIntervalSec: number
   focusGuardRules: BlockRule[]

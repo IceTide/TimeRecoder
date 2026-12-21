@@ -11,6 +11,7 @@ import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import { downloadIcs, eventIdentity, parseIcs } from '../domain/ics'
+import { calcEventFocusMinutes } from '../domain/scheduleTrigger'
 import { CATEGORY_LABEL, fmtDurationShort, fmtTime } from '../domain/time'
 import type { CalendarEvent, EventType, Task } from '../types'
 
@@ -291,8 +292,14 @@ export default function SchedulePage() {
       showToast('当前已有进行中的专注', { variant: 'warning' })
       return
     }
-    const mins = Math.max(5, Math.min(240, Math.round((ev.endAt - ev.startAt) / 60_000)))
-    await startFocus({ mode: 'countdown', plannedMin: mins, taskId: ev.taskId, projectId: ev.projectId })
+    const mins = calcEventFocusMinutes(ev, Date.now(), 25)
+    await startFocus({
+      mode: 'countdown',
+      plannedMin: mins,
+      taskId: ev.taskId,
+      projectId: ev.projectId,
+      customLabel: ev.taskId === undefined ? ev.title : undefined,
+    })
     navigate({ type: 'focus' })
     showToast(`已按日程开始 ${mins} 分钟专注`, { variant: 'success' })
   }

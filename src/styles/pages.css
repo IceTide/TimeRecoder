@@ -772,6 +772,36 @@
   opacity: 0.6;
 }
 
+.bento-event-play {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--inset);
+  border: 1px solid var(--border-soft);
+  color: var(--text-sub);
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.bento-event-play:hover:not(:disabled) {
+  background: var(--btn-primary-bg);
+  border-color: transparent;
+  color: var(--btn-primary-text);
+}
+
+.bento-event-play:disabled {
+  opacity: 0.4;
+}
+
+.bento-schedule-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
 .bento-event-empty {
   flex: 1;
   width: 100%;

@@ -1,0 +1,78 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  calcEventFocusMinutes,
+  eventTriggerKey,
+  findDueScheduleEvent,
+  shouldAutoStartSchedule,
+} from '../src/domain/scheduleTrigger'
+import type { CalendarEvent } from '../src/types'
+
+const MIN = 60_000
+
+function mkEvent(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
+  return {
+    id: 1,
+    title: '深度开发',
+    startAt: 100 * MIN,
+    endAt: 145 * MIN,
+    type: 'task',
+    ...overrides,
+  }
+}
+
+test('calcEventFocusMinutes uses planned duration for upcoming and remaining for live events', () => {
+  const ev = mkEvent({ startAt: 100 * MIN, endAt: 145 * MIN })
+  assert.equal(calcEventFocusMinutes(ev, 90 * MIN, 25), 45)
+  assert.equal(calcEventFocusMinutes(ev, 115 * MIN, 25), 30)
+  // Clamps to [5, 240]
+  assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 102 * MIN }), 90 * MIN, 25), 5)
+  assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 500 * MIN }), 90 * MIN, 25), 240)
+  // Invalid bounds fall back safely
+  assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 100 * MIN }), 90 * MIN, 30), 30)
+  assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 80 * MIN }), 90 * MIN, 0), 25)
+})
+
+test('findDueScheduleEvent matches due events, respects window, handled, snooze, and startAt changes', () => {
+  const ev = mkEvent({ id: 7, startAt: 100 * MIN, endAt: 150 * MIN })
+  const key = eventTriggerKey(ev)
+  const handled = new Set<string>()
+  const snoozed = new Map<string, number>()
+
+  // Before start -> null
+  assert.equal(findDueScheduleEvent([ev], 99 * MIN, handled, snoozed), null)
+  // On time -> match
+  assert.equal(findDueScheduleEvent([ev], 100 * MIN, handled, snoozed)?.id, 7)
+  // Past 3m trigger window -> null
+  assert.equal(findDueScheduleEvent([ev], 104 * MIN, handled, snoozed), null)
+  // Ends within 60s -> skipped
+  const endingSoon = mkEvent({ id: 8, startAt: 100 * MIN, endAt: 100.5 * MIN })
+  assert.equal(findDueScheduleEvent([endingSoon], 100 * MIN, handled, snoozed), null)
+
+  // Handled -> skipped
+  handled.add(key)
+  assert.equal(findDueScheduleEvent([ev], 100 * MIN, handled, snoozed), null)
+
+  // Moving startAt generates a new key and re-triggers
+  const moved = mkEvent({ id: 7, startAt: 110 * MIN, endAt: 160 * MIN })
+  assert.notEqual(eventTriggerKey(moved), key)
+  assert.equal(findDueScheduleEvent([moved], 110 * MIN, handled, snoozed)?.id, 7)
+
+  // Snooze overrides triggerAt
+  handled.delete(key)
+  snoozed.set(key, 112 * MIN)
+  assert.equal(findDueScheduleEvent([ev], 101 * MIN, handled, snoozed), null)
+  assert.equal(findDueScheduleEvent([ev], 112 * MIN, handled, snoozed)?.id, 7)
+})
+
+test('shouldAutoStartSchedule enforces all guardrails strictly', () => {
+  const base = { autoStartEnabled: true, hasActiveFocus: false, hasActiveBreak: false, isIdleAfk: false }
+  assert.equal(shouldAutoStartSchedule({ type: 'task' }, base), true)
+  assert.equal(shouldAutoStartSchedule({ type: 'meeting' }, base), false)
+  assert.equal(shouldAutoStartSchedule({ type: 'break' }, base), false)
+  assert.equal(shouldAutoStartSchedule({ type: 'personal' }, base), false)
+  assert.equal(shouldAutoStartSchedule({ type: 'task' }, { ...base, autoStartEnabled: false }), false)
+  assert.equal(shouldAutoStartSchedule({ type: 'task' }, { ...base, hasActiveFocus: true }), false)
+  assert.equal(shouldAutoStartSchedule({ type: 'task' }, { ...base, hasActiveBreak: true }), false)
+  assert.equal(shouldAutoStartSchedule({ type: 'task' }, { ...base, isIdleAfk: true }), false)
+})

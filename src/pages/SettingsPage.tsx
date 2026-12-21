@@ -422,6 +422,30 @@ export default function SettingsPage() {
                       <span className="switch-knob" />
                     </button>
                   </div>
+                  <div className="setting-row">
+                    <div>
+                      <div className="setting-row-title">日程到点提醒</div>
+                      <div className="setting-row-desc">日程开始时推送轻量通知与一键专注操作条，不打断当前进行中的专注</div>
+                    </div>
+                    <button
+                      className={`switch ${settings.scheduleReminderEnabled ? 'on' : ''}`}
+                      onClick={() => void updateSettings({ scheduleReminderEnabled: !settings.scheduleReminderEnabled })}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+                  <div className="setting-row">
+                    <div>
+                      <div className="setting-row-title">任务日程到点自动开始专注</div>
+                      <div className="setting-row-desc">仅对「任务」类型日程生效；当前空闲且未离座时自动开始，10 秒内可一键撤销</div>
+                    </div>
+                    <button
+                      className={`switch ${settings.autoStartScheduleFocus ? 'on' : ''}`}
+                      onClick={() => void updateSettings({ autoStartScheduleFocus: !settings.autoStartScheduleFocus })}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
                 </div>
               </div>
 

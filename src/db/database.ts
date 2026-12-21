@@ -84,6 +84,7 @@ export const getSessions = () => db.focusSessions.toArray()
 export const addSession = (s: FocusSession) => db.focusSessions.add(s)
 export const updateSession = (id: number, changes: Partial<FocusSession>) =>
   db.focusSessions.update(id, changes)
+export const deleteSession = (id: number) => db.focusSessions.delete(id)
 
 // ---------- 日程 ----------
 export const getEvents = () => db.events.toArray()

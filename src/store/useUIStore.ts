@@ -1,6 +1,19 @@
 import { create } from 'zustand'
-import type { AnalyticsTab, SettingsSection, ViewRoute } from '../types'
+import type { AnalyticsTab, EventType, SettingsSection, ViewRoute } from '../types'
 import { SIDEBAR_COLLAPSED_KEY_SAFE } from './uiPrefs'
+
+export interface DueEventPrompt {
+  key: string
+  eventId?: number
+  title: string
+  type: EventType
+  plannedMin: number
+  startAt: number
+  endAt: number
+  taskId?: number
+  projectId?: number
+  color: string
+}
 
 interface UIState {
   route: ViewRoute
@@ -10,6 +23,7 @@ interface UIState {
   floatingPreviewOpen: boolean
   sidebarCollapsed: boolean
   editingProjectId: number | 'new' | null
+  dueEventPrompt: DueEventPrompt | null
   navigate: (route: ViewRoute) => void
   setAnalyticsTab: (tab: AnalyticsTab, clientProjectId?: number | 'all') => void
   setSettingsSection: (section: SettingsSection) => void
@@ -17,6 +31,7 @@ interface UIState {
   setShortcutsOpen: (open: boolean) => void
   setMiniMode: (enabled: boolean) => void
   setFloatingPreviewOpen: (open: boolean) => void
+  setDueEventPrompt: (prompt: DueEventPrompt | null) => void
   toggleFloating: () => Promise<void>
   toggleMiniMode: () => Promise<void>
   toggleSidebar: () => void
@@ -40,6 +55,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   floatingPreviewOpen: false,
   sidebarCollapsed: readInitialCollapsed(),
   editingProjectId: null,
+  dueEventPrompt: null,
 
   navigate: (route) => set({ route }),
 
@@ -58,6 +74,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
   setMiniMode: (enabled) => set({ miniMode: enabled }),
   setFloatingPreviewOpen: (open) => set({ floatingPreviewOpen: open }),
+  setDueEventPrompt: (prompt) => set({ dueEventPrompt: prompt }),
   toggleFloating: async () => {
     const api = window.electronAPI
     if (api?.toggleFloatingWindow) {

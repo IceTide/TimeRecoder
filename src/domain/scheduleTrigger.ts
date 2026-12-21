@@ -1,0 +1,78 @@
+import type { CalendarEvent } from '../types'
+
+/**
+ * 计算按日程开始专注的推荐时长（分钟）。
+ * - 日程已开始但未结束时，取剩余时间；
+ * - 尚未开始时，取计划总时长；
+ * - 无效值回退到 fallbackMin，并统一钳制在 [5, 240] 分钟。
+ */
+export function calcEventFocusMinutes(
+  ev: Pick<CalendarEvent, 'startAt' | 'endAt'>,
+  nowMs: number,
+  fallbackMin = 25,
+): number {
+  const safeFallback = Number.isFinite(fallbackMin) && fallbackMin > 0
+    ? Math.max(5, Math.min(240, Math.round(fallbackMin)))
+    : 25
+  if (!Number.isFinite(ev.startAt) || !Number.isFinite(ev.endAt) || ev.endAt <= ev.startAt) {
+    return safeFallback
+  }
+  const isLive = ev.startAt <= nowMs && ev.endAt > nowMs
+  const rawMin = isLive
+    ? (ev.endAt - nowMs) / 60_000
+    : (ev.endAt - ev.startAt) / 60_000
+  if (!Number.isFinite(rawMin) || rawMin <= 0) return safeFallback
+  return Math.max(5, Math.min(240, Math.round(rawMin)))
+}
+
+/**
+ * 生成日程触发唯一键：编辑开始时间后会自动生成新键以重新触发提醒。
+ */
+export function eventTriggerKey(ev: Pick<CalendarEvent, 'id' | 'startAt'>): string {
+  return `${ev.id ?? 'ev'}:${ev.startAt}`
+}
+
+/**
+ * 查找当前到点且尚未处理（或延后时间已到）的日程。
+ */
+export function findDueScheduleEvent(
+  events: CalendarEvent[],
+  nowMs: number,
+  handledKeys: ReadonlySet<string>,
+  snoozedUntil: ReadonlyMap<string, number>,
+  windowMs = 3 * 60_000,
+): CalendarEvent | null {
+  let best: { ev: CalendarEvent; triggerAt: number } | null = null
+  for (const ev of events) {
+    if (ev.endAt <= nowMs + 60_000) continue
+    const key = eventTriggerKey(ev)
+    if (handledKeys.has(key)) continue
+    const triggerAt = snoozedUntil.get(key) ?? ev.startAt
+    if (nowMs < triggerAt || nowMs > triggerAt + windowMs) continue
+    if (!best || triggerAt < best.triggerAt) {
+      best = { ev, triggerAt }
+    }
+  }
+  return best ? best.ev : null
+}
+
+/**
+ * 判断某条到点日程是否满足自动开始专注的全部安全护栏。
+ */
+export function shouldAutoStartSchedule(
+  ev: Pick<CalendarEvent, 'type'>,
+  opts: {
+    autoStartEnabled: boolean
+    hasActiveFocus: boolean
+    hasActiveBreak: boolean
+    isIdleAfk: boolean
+  },
+): boolean {
+  return Boolean(
+    opts.autoStartEnabled &&
+    ev.type === 'task' &&
+    !opts.hasActiveFocus &&
+    !opts.hasActiveBreak &&
+    !opts.isIdleAfk,
+  )
+}

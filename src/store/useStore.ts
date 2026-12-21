@@ -52,6 +52,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   playCompletionSound: true,
   autoStartBreak: false,
   autoPlayAmbientOnFocus: false,
+  scheduleReminderEnabled: true,
+  autoStartScheduleFocus: false,
   focusGuardEnabled: false,
   focusGuardIntervalSec: DEFAULT_GUARD_INTERVAL_SEC,
   focusGuardRules: DEFAULT_BLOCK_RULES.map((r) => ({ ...r })),
@@ -74,6 +76,7 @@ interface PersistedFocus {
   mode: FocusMode
   taskId?: number
   projectId?: number
+  customLabel?: string
   plannedMin: number
   startAt: number
   accumulatedSec: number
@@ -117,6 +120,7 @@ export interface StartFocusOptions {
   plannedMin?: number
   taskId?: number
   projectId?: number
+  customLabel?: string
 }
 
 export function applyThemeToDom(theme: ThemeMode, accent: AccentPreset, glassIntensity: 'standard' | 'high' = 'high'): void {
@@ -146,6 +150,7 @@ function loadPersistedFocus(): PersistedFocus | null {
       mode: parsed.mode === 'stopwatch' ? 'stopwatch' : 'countdown',
       taskId: parsed.taskId,
       projectId: parsed.projectId,
+      customLabel: typeof parsed.customLabel === 'string' && parsed.customLabel.trim() ? parsed.customLabel.trim().slice(0, 60) : undefined,
       plannedMin: Number.isFinite(parsed.plannedMin) && (parsed.plannedMin ?? 0) > 0 ? parsed.plannedMin! : 25,
       startAt: parsed.startAt,
       accumulatedSec: Number.isFinite(parsed.accumulatedSec) ? parsed.accumulatedSec! : 0,
@@ -266,6 +271,8 @@ function parseSettings(rows: { key: string; value: unknown }[]): AppSettings {
     playCompletionSound: get<boolean>('playCompletionSound', DEFAULT_SETTINGS.playCompletionSound) !== false,
     autoStartBreak: get<boolean>('autoStartBreak', DEFAULT_SETTINGS.autoStartBreak) === true,
     autoPlayAmbientOnFocus: get<boolean>('autoPlayAmbientOnFocus', DEFAULT_SETTINGS.autoPlayAmbientOnFocus) === true,
+    scheduleReminderEnabled: get<boolean>('scheduleReminderEnabled', DEFAULT_SETTINGS.scheduleReminderEnabled) !== false,
+    autoStartScheduleFocus: get<boolean>('autoStartScheduleFocus', DEFAULT_SETTINGS.autoStartScheduleFocus) === true,
     focusGuardEnabled: get<boolean>('focusGuardEnabled', false) === true,
     focusGuardIntervalSec: clampNum(get('focusGuardIntervalSec', DEFAULT_GUARD_INTERVAL_SEC), 2, 30, DEFAULT_GUARD_INTERVAL_SEC),
     focusGuardRules: sanitizeBlockRules(get('focusGuardRules', DEFAULT_BLOCK_RULES)),
@@ -330,6 +337,7 @@ interface State {
   setFocusNote: (note: string) => void
   incrementFocusDistraction: () => void
   finishFocus: (status: 'completed' | 'aborted') => Promise<number | undefined>
+  cancelFocus: () => Promise<void>
   tickFocus: () => void
 
   startBreak: (kind: 'short' | 'long') => void
@@ -607,6 +615,9 @@ export const useStore = create<State>((set, get) => ({
       const taskId = normalized.taskId
       const task = taskId !== undefined ? get().tasks.find((t) => t.id === taskId) : undefined
       const projectId = normalized.projectId ?? task?.projectId
+      const customLabel = typeof normalized.customLabel === 'string' && normalized.customLabel.trim()
+        ? normalized.customLabel.trim().slice(0, 60)
+        : undefined
 
       if (get().autoCurrent) await get().flushAuto()
       const now = Date.now()
@@ -625,6 +636,7 @@ export const useStore = create<State>((set, get) => ({
         mode,
         taskId,
         projectId,
+        customLabel,
         plannedMin,
         startAt: now,
         accumulatedSec: 0,
@@ -745,9 +757,13 @@ export const useStore = create<State>((set, get) => ({
           endAt,
           durationSec: Math.round(bookedSec),
           source: 'focus',
-          note: customNote || (isCompleted
-            ? `专注 ${Math.max(1, Math.round(bookedSec / 60))} 分钟`
-            : `专注中断 · 实际 ${Math.max(1, Math.round(bookedSec / 60))} 分钟`),
+          note: customNote || (f.customLabel
+            ? isCompleted
+              ? `${f.customLabel} · 专注 ${Math.max(1, Math.round(bookedSec / 60))} 分钟`
+              : `${f.customLabel} · 中断 · 实际 ${Math.max(1, Math.round(bookedSec / 60))} 分钟`
+            : isCompleted
+              ? `专注 ${Math.max(1, Math.round(bookedSec / 60))} 分钟`
+              : `专注中断 · 实际 ${Math.max(1, Math.round(bookedSec / 60))} 分钟`),
           createdAt: Date.now(),
         }
         const entryId = (await repo.addEntry(entry)) as number
@@ -794,6 +810,20 @@ export const useStore = create<State>((set, get) => ({
       return bookedSec
     } finally {
       finishing = false
+    }
+  },
+
+  cancelFocus: async () => {
+    const f = get().focus
+    if (!f) return
+    savePersistedFocus(null)
+    set((s) => ({
+      focus: null,
+      sessions: s.sessions.filter((ss) => ss.id !== f.sessionId),
+    }))
+    await repo.deleteSession(f.sessionId)
+    if (get().settings.autoPlayAmbientOnFocus && ambientEngine.isPlaying()) {
+      ambientEngine.stop()
     }
   },
 

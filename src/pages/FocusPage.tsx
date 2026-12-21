@@ -9,11 +9,13 @@ import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import { useTodayStart } from '../hooks/useTodayStart'
 import { useFocusGuard } from '../hooks/useFocusGuard'
+import { snoozeScheduleEvent } from '../hooks/useGlobalTimers'
 import GroupedSelect from '../components/GroupedSelect'
 import SoundscapeCard from '../components/SoundscapeCard'
 import FocusDial from '../components/FocusDial'
 import { MiniRing, SplitDuration, StreakDots } from '../components/DataVisuals'
 import { buildTaskOptionGroups, FREE_FOCUS_VALUE } from '../domain/taskGroups'
+import { calcEventFocusMinutes } from '../domain/scheduleTrigger'
 import { computeFocusStreaks, recentActiveDays } from '../domain/streak'
 import {
   CATEGORY_COLOR, CATEGORY_LABEL, CATEGORY_LIST, fmtClock, fmtDate,
@@ -64,6 +66,8 @@ export default function FocusPage() {
 
   const navigate = useUIStore((s) => s.navigate)
   const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen)
+  const dueEventPrompt = useUIStore((s) => s.dueEventPrompt)
+  const setDueEventPrompt = useUIStore((s) => s.setDueEventPrompt)
   const seedDemoData = useStore((s) => s.seedDemoData)
   const todayStart = useTodayStart()
   const { lastHit } = useFocusGuard()
@@ -380,6 +384,79 @@ export default function FocusPage() {
             </button>
           </div>
         </div>
+      ) : dueEventPrompt ? (
+        <div className="focus-banner bento-complete-bar bento-schedule-prompt" role="status">
+          <div className="focus-banner-head">
+            <span className="bento-schedule-dot" style={{ background: dueEventPrompt.color }} aria-hidden="true" />
+            <span className="focus-banner-label truncate">
+              {dueEventPrompt.type === 'break' ? '休息时间' : '日程到点'} · {dueEventPrompt.title}
+            </span>
+            <span className="focus-banner-dur tabular">
+              {fmtTime(dueEventPrompt.startAt)}–{fmtTime(dueEventPrompt.endAt)}
+            </span>
+          </div>
+          <div className="focus-banner-actions">
+            {dueEventPrompt.type === 'task' && !focus && (
+              <button
+                className="btn sm"
+                onClick={async () => {
+                  await startFocus({
+                    mode: 'countdown',
+                    plannedMin: dueEventPrompt.plannedMin,
+                    taskId: dueEventPrompt.taskId,
+                    projectId: dueEventPrompt.projectId,
+                    customLabel: dueEventPrompt.taskId === undefined ? dueEventPrompt.title : undefined,
+                  })
+                  setDueEventPrompt(null)
+                  showToast(`已按日程开始 ${dueEventPrompt.plannedMin} 分钟专注`, { variant: 'success' })
+                }}
+              >
+                <Play size={12} fill="currentColor" />开始专注 {dueEventPrompt.plannedMin}m
+              </button>
+            )}
+            {dueEventPrompt.type === 'break' && !focus && !breakTimer && (
+              <>
+                <button
+                  className="btn sm"
+                  onClick={() => {
+                    startBreak('short')
+                    setDueEventPrompt(null)
+                  }}
+                >
+                  <Coffee size={13} />短休 {settings.shortBreakMin}m
+                </button>
+                <button
+                  className="btn ghost sm"
+                  onClick={() => {
+                    startBreak('long')
+                    setDueEventPrompt(null)
+                  }}
+                >
+                  长休 {settings.longBreakMin}m
+                </button>
+              </>
+            )}
+            {dueEventPrompt.type !== 'break' && (
+              <button
+                className="btn ghost sm"
+                onClick={() => {
+                  snoozeScheduleEvent(dueEventPrompt.key, 10)
+                  showToast('将在 10 分钟后再次提醒')
+                }}
+              >
+                延后 10m
+              </button>
+            )}
+            <button
+              className="icon-btn sm"
+              aria-label={dueEventPrompt.type === 'task' ? '忽略日程提醒' : '知道了'}
+              title="知道了"
+              onClick={() => setDueEventPrompt(null)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
       ) : showWelcomeHint ? (
         <div className="welcome-strip bento-welcome">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -445,7 +522,7 @@ export default function FocusPage() {
                 <div className="hero-title-group">
                   <span className="hero-eyebrow">当前专注</span>
                   <h1 className="hero-task-title">
-                    {selectedTask ? selectedTask.title : '自由专注'}
+                    {selectedTask ? selectedTask.title : focus?.customLabel || '自由专注'}
                   </h1>
                 </div>
 
@@ -626,12 +703,22 @@ export default function FocusPage() {
                     const isDone = ev.endAt <= nowMs
                     const badgeText = isNow ? '进行中' : isDone ? '已完成' : '待开始'
                     const nodeColor = ev.color || EVENT_COLOR[ev.type]
+                    const eventMins = calcEventFocusMinutes(ev, nowMs, effectivePlannedMin)
+                    const canQuickFocus = !isDone && ev.type !== 'meeting' && ev.type !== 'break'
+                    const canQuickBreak = !isDone && ev.type === 'break'
                     return (
-                      <button
-                        type="button"
+                      <div
+                        role="button"
+                        tabIndex={0}
                         className={`bento-event-row ${isDone ? 'done' : isNow ? 'live' : ''}`}
                         key={ev.id ?? `${ev.title}-${ev.startAt}`}
                         onClick={() => navigate({ type: 'schedule' })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            navigate({ type: 'schedule' })
+                          }
+                        }}
                       >
                         <span className="bento-event-start mono tabular">{fmtTime(ev.startAt)}</span>
                         <span className="bento-timeline-node-wrap" aria-hidden="true">
@@ -645,7 +732,45 @@ export default function FocusPage() {
                           <div className="bento-event-time tabular">{fmtTime(ev.startAt)} — {fmtTime(ev.endAt)}</div>
                         </div>
                         <span className={`bento-event-badge ${isNow ? 'live' : isDone ? 'done' : ''}`}>{badgeText}</span>
-                      </button>
+                        {canQuickFocus && (
+                          <button
+                            type="button"
+                            className="icon-btn sm bento-event-play"
+                            disabled={!!focus}
+                            aria-label={`按日程开始专注：${ev.title}`}
+                            title={focus ? '当前已有进行中的专注' : `开始专注 · ${eventMins} 分钟`}
+                            onClick={async (e) => {
+                              e.stopPropagation()
+                              await startFocus({
+                                mode: 'countdown',
+                                plannedMin: eventMins,
+                                taskId: ev.taskId,
+                                projectId: ev.projectId,
+                                customLabel: ev.taskId === undefined ? ev.title : undefined,
+                              })
+                              showToast(`已按日程开始 ${eventMins} 分钟专注`, { variant: 'success' })
+                            }}
+                          >
+                            <Play size={11} fill="currentColor" />
+                          </button>
+                        )}
+                        {canQuickBreak && (
+                          <button
+                            type="button"
+                            className="icon-btn sm bento-event-play"
+                            disabled={!!focus || !!breakTimer}
+                            aria-label={`开始休息：${ev.title}`}
+                            title={focus || breakTimer ? '当前已有进行中的计时' : `开始短休 · ${settings.shortBreakMin} 分钟`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              startBreak('short')
+                              showToast('已开始短休', { variant: 'info' })
+                            }}
+                          >
+                            <Coffee size={11} />
+                          </button>
+                        )}
+                      </div>
                     )
                   })}
                 </div>

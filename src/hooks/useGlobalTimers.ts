@@ -4,7 +4,30 @@ import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import { fmtClock } from '../domain/time'
 import { AMBIENT_SCENES, ambientEngine, playCompletionChime } from '../domain/ambientSound'
+import {
+  calcEventFocusMinutes, eventTriggerKey, findDueScheduleEvent, shouldAutoStartSchedule,
+} from '../domain/scheduleTrigger'
 import type { EventType, FloatingCommand, FloatingStatePayload, FloatingUpcomingEvent } from '../types'
+
+const handledScheduleKeys = new Set<string>()
+const snoozedScheduleMap = new Map<string, number>()
+
+export function snoozeScheduleEvent(key: string, minutes = 10): void {
+  handledScheduleKeys.delete(key)
+  snoozedScheduleMap.set(key, Date.now() + Math.max(1, minutes) * 60_000)
+  const ui = useUIStore.getState()
+  if (ui.dueEventPrompt?.key === key) ui.setDueEventPrompt(null)
+}
+
+export function clearDueSchedulePrompt(key?: string): void {
+  const ui = useUIStore.getState()
+  if (!key || ui.dueEventPrompt?.key === key) ui.setDueEventPrompt(null)
+}
+
+export function __resetScheduleTriggersForTest(): void {
+  handledScheduleKeys.clear()
+  snoozedScheduleMap.clear()
+}
 
 const EVENT_DOT_COLOR: Record<EventType, string> = {
   meeting: '#4A8796',
@@ -51,11 +74,14 @@ export function buildFloatingPayload(
     ? {
         id: upcomingRaw.id ?? upcomingRaw.startAt,
         title: upcomingRaw.title,
+        type: upcomingRaw.type,
+        plannedMin: calcEventFocusMinutes(upcomingRaw, now, defaultMin),
         startAt: upcomingRaw.startAt,
         minsUntil: Math.max(0, Math.ceil((upcomingRaw.startAt - now) / 60_000)),
         isLive: upcomingRaw.startAt <= now && upcomingRaw.endAt > now,
         color: upcomingRaw.color || EVENT_DOT_COLOR[upcomingRaw.type] || '#3F6FA2',
         taskId: upcomingRaw.taskId,
+        projectId: upcomingRaw.projectId,
       }
     : null
 
@@ -94,7 +120,7 @@ export function buildFloatingPayload(
       active: true,
       paused: cur.focus.segmentStartAt === null,
       mode: 'focus',
-      label: task?.title || (cur.focus.mode === 'stopwatch' ? '自由正计时' : '自由专注'),
+      label: task?.title || cur.focus.customLabel || (cur.focus.mode === 'stopwatch' ? '自由正计时' : '自由专注'),
       projectName: project?.name,
       projectColor: project?.color,
       timeText,
@@ -145,6 +171,7 @@ export function useGlobalTimers() {
   const lastBreakReminderRef = useRef<number>(Date.now())
   const lastTrayKeyRef = useRef<string>('')
   const lastFloatKeyRef = useRef<string>('')
+  const checkingScheduleRef = useRef<boolean>(false)
 
   const pushSyncNow = () => {
     const api = window.electronAPI
@@ -155,7 +182,7 @@ export function useGlobalTimers() {
       lastTrayKeyRef.current = trayKey
       api.syncTrayState?.(payload)
     }
-    const floatKey = `${trayKey}|${payload.theme}|${payload.accent}|${payload.todayFocusSec}|${payload.todayGoalPct}|${payload.overdueBreak}|${payload.upcomingEvent?.id ?? ''}:${payload.upcomingEvent?.minsUntil ?? ''}:${payload.upcomingEvent?.isLive ?? ''}|${payload.widgetStyle}|${payload.autoHideOnHover}|${payload.ambientOn}|${payload.ambientSceneLabel}|${payload.presets.join(',')}`
+    const floatKey = `${trayKey}|${payload.theme}|${payload.accent}|${payload.todayFocusSec}|${payload.todayGoalPct}|${payload.overdueBreak}|${payload.upcomingEvent?.id ?? ''}:${payload.upcomingEvent?.type ?? ''}:${payload.upcomingEvent?.plannedMin ?? ''}:${payload.upcomingEvent?.minsUntil ?? ''}:${payload.upcomingEvent?.isLive ?? ''}|${payload.widgetStyle}|${payload.autoHideOnHover}|${payload.ambientOn}|${payload.ambientSceneLabel}|${payload.presets.join(',')}`
     if (floatKey !== lastFloatKeyRef.current) {
       lastFloatKeyRef.current = floatKey
       api.syncFloatingState?.(payload)
@@ -189,9 +216,138 @@ export function useGlobalTimers() {
     return ambientEngine.subscribe(() => pushSyncNow())
   }, [loaded])
 
-  // 每秒推进专注与休息计时 + 久坐提醒 + 托盘/悬浮窗同步
+  // 开始专注或休息时自动收起到点日程提醒条
+  useEffect(() => {
+    if (!focus && !breakTimer) return
+    const ui = useUIStore.getState()
+    if (ui.dueEventPrompt) ui.setDueEventPrompt(null)
+  }, [focus?.sessionId, breakTimer?.startedAt])
+
+  // 每秒推进专注与休息计时 + 日程到点提醒/可选自动专注 + 久坐提醒 + 托盘/悬浮窗同步
   useEffect(() => {
     if (!loaded) return
+    const checkDueSchedule = async () => {
+      if (checkingScheduleRef.current) return
+      const state = useStore.getState()
+      if (!state.settings.scheduleReminderEnabled && !state.settings.autoStartScheduleFocus) return
+      const now = Date.now()
+      const due = findDueScheduleEvent(state.events, now, handledScheduleKeys, snoozedScheduleMap)
+      if (!due) return
+
+      const key = eventTriggerKey(due)
+      handledScheduleKeys.add(key)
+      snoozedScheduleMap.delete(key)
+      const mins = calcEventFocusMinutes(due, now, state.settings.focusPresets[0] || 25)
+      const customLabel = due.taskId === undefined ? due.title : undefined
+
+      if (state.settings.autoStartScheduleFocus && due.type === 'task' && !state.focus && !state.breakTimer) {
+        checkingScheduleRef.current = true
+        try {
+          let isIdleAfk = false
+          if (window.electronAPI?.activeWindowInfo) {
+            try {
+              const info = await Promise.race([
+                window.electronAPI.activeWindowInfo(),
+                new Promise<string>((_, reject) => window.setTimeout(() => reject(new Error('timeout')), 1500)),
+              ])
+              const parsed = JSON.parse(info) as { idleSec?: number }
+              isIdleAfk = typeof parsed.idleSec === 'number' && parsed.idleSec >= 120
+            } catch {
+              isIdleAfk = false
+            }
+          }
+          const latest = useStore.getState()
+          if (shouldAutoStartSchedule(due, {
+            autoStartEnabled: latest.settings.autoStartScheduleFocus,
+            hasActiveFocus: Boolean(latest.focus),
+            hasActiveBreak: Boolean(latest.breakTimer),
+            isIdleAfk,
+          })) {
+            await latest.startFocus({
+              mode: 'countdown',
+              plannedMin: mins,
+              taskId: due.taskId,
+              projectId: due.projectId,
+              customLabel,
+            })
+            void window.electronAPI?.notify?.('已按日程自动开始专注', `「${due.title}」 · ${mins} 分钟`)
+            showToast(`已自动开始「${due.title}」(${mins}m)`, {
+              variant: 'success',
+              durationMs: 10_000,
+              action: {
+                label: '撤销',
+                onClick: async () => {
+                  await useStore.getState().cancelFocus()
+                  showToast('已撤销自动开始的专注')
+                },
+              },
+            })
+            return
+          }
+        } finally {
+          checkingScheduleRef.current = false
+        }
+      }
+
+      const latest = useStore.getState()
+      if (!latest.settings.scheduleReminderEnabled) return
+
+      useUIStore.getState().setDueEventPrompt({
+        key,
+        eventId: due.id,
+        title: due.title,
+        type: due.type,
+        plannedMin: mins,
+        startAt: due.startAt,
+        endAt: due.endAt,
+        taskId: due.taskId,
+        projectId: due.projectId,
+        color: due.color || EVENT_DOT_COLOR[due.type] || '#3F6FA2',
+      })
+
+      if (due.type === 'task') {
+        void window.electronAPI?.notify?.(`日程到点：${due.title}`, `计划 ${mins} 分钟，点击可进入专注`)
+        showToast(`日程到点：「${due.title}」`, {
+          variant: 'info',
+          durationMs: 8000,
+          action: !latest.focus
+            ? {
+                label: `专注 ${mins}m`,
+                onClick: async () => {
+                  await useStore.getState().startFocus({
+                    mode: 'countdown',
+                    plannedMin: mins,
+                    taskId: due.taskId,
+                    projectId: due.projectId,
+                    customLabel,
+                  })
+                  useUIStore.getState().setDueEventPrompt(null)
+                  useUIStore.getState().navigate({ type: 'focus' })
+                },
+              }
+            : undefined,
+        })
+      } else if (due.type === 'break') {
+        void window.electronAPI?.notify?.(`休息时间：${due.title}`, '起身活动一下，放松眼睛')
+        showToast(`休息时间：「${due.title}」`, {
+          variant: 'info',
+          durationMs: 8000,
+          action: !latest.focus && !latest.breakTimer
+            ? {
+                label: '开始休息',
+                onClick: () => {
+                  useStore.getState().startBreak('short')
+                  useUIStore.getState().setDueEventPrompt(null)
+                },
+              }
+            : undefined,
+        })
+      } else {
+        void window.electronAPI?.notify?.(`日程提醒：${due.title}`, `${due.type === 'meeting' ? '会议' : '日程'}已到开始时间`)
+        showToast(`日程提醒：「${due.title}」`, { variant: 'info', durationMs: 8000 })
+      }
+    }
+
     const timer = window.setInterval(() => {
       const state = useStore.getState()
 
@@ -225,7 +381,10 @@ export function useGlobalTimers() {
         }
       }
 
-      // 3) 久坐提醒（仅在非专注非休息且有活动追踪或打开应用时轻提醒）
+      // 3) 日程到点提醒 / 可选自动进入专注
+      void checkDueSchedule()
+
+      // 4) 久坐提醒（仅在非专注非休息且有活动追踪或打开应用时轻提醒）
       const reminderMin = state.settings.breakReminderMin
       if (
         !state.focus &&
@@ -242,7 +401,7 @@ export function useGlobalTimers() {
         void window.electronAPI?.notify?.('久坐提醒', `已连续工作 ${reminderMin} 分钟，起来喝口水活动一下`)
       }
 
-      // 4) 同步系统托盘与独立桌面悬浮窗状态
+      // 5) 同步系统托盘与独立桌面悬浮窗状态
       pushSyncNow()
     }, 1000)
 
@@ -259,9 +418,24 @@ export function useGlobalTimers() {
       if (cmd.type === 'start') {
         const min = cmd.plannedMin ?? (s.settings.focusPresets[0] || 25)
         if (!s.focus) {
-          void s.startFocus({ mode: 'countdown', plannedMin: min, taskId: cmd.taskId })
+          void s.startFocus({
+            mode: 'countdown',
+            plannedMin: min,
+            taskId: cmd.taskId,
+            projectId: cmd.projectId,
+            customLabel: cmd.label,
+          })
           showToast(`已开始 ${min} 分钟专注`, { variant: 'success' })
         } else {
+          ui.navigate({ type: 'focus' })
+        }
+        return
+      }
+      if (cmd.type === 'start-break') {
+        if (!s.focus && !s.breakTimer) {
+          s.startBreak(cmd.kind ?? 'short')
+          showToast('已开始休息', { variant: 'info' })
+        } else if (s.focus) {
           ui.navigate({ type: 'focus' })
         }
         return
