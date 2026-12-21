@@ -1,20 +1,28 @@
-name: Release
+name: Release Windows
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.3)'
+        required: false
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  release-windows:
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -25,23 +33,48 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Windows installers
-        run: npm run dist:win
+      - name: Type check
+        run: npm run typecheck
 
-      - name: Upload Windows installers
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-installers
-          path: |
-            release/*.exe
-            release/*.blockmap
-            release/latest.yml
-          if-no-files-found: error
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build production bundles
+        run: npm run build
+
+      - name: Package Windows x64 installers
+        run: npx electron-builder --win --publish never
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $tag = if ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart('v')
+          $notesPath = 'release-notes.md'
+          if (Test-Path 'CHANGELOG.md') {
+            $raw = Get-Content -Path 'CHANGELOG.md' -Raw -Encoding UTF8
+            $escaped = [regex]::Escape($ver)
+            $pattern = "(?ms)^## \[$escaped\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)"
+            if ($raw -match $pattern) {
+              $section = $Matches[1].Trim()
+              Set-Content -Path $notesPath -Value $section -Encoding UTF8
+            } else {
+              Set-Content -Path $notesPath -Value "TimeRecoder $tag Windows x64 release." -Encoding UTF8
+            }
+          } else {
+            Set-Content -Path $notesPath -Value "TimeRecoder $tag Windows x64 release." -Encoding UTF8
+          }
+          Add-Content -Path $notesPath -Value "`n---`n> 升级提示：启动新版前，请先在系统托盘右键退出正在运行的旧版本实例。" -Encoding UTF8
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
+          name: TimeRecoder ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
+          body_path: release-notes.md
+          generate_release_notes: true
           files: |
-            release/*.exe
-            release/*.blockmap
+            release/TimeRecoder Setup *.exe
+            release/TimeRecoder *.exe
+            release/TimeRecoder Setup *.exe.blockmap
             release/latest.yml
