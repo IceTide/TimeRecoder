@@ -73,10 +73,18 @@
     "directories": {
       "output": "release"
     },
+    "compression": "maximum",
+    "npmRebuild": false,
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
-      "node_modules/**/*",
+      "!**/node_modules/**/*",
+      "!node_modules/**/*",
+      "!node_modules/**",
       "package.json"
     ],
     "win": {

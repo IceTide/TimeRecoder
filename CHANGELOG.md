@@ -7,6 +7,7 @@
 ### 修复与体验优化
 - 移除 Recharts 图表（饼图扇区、柱状图、面积图）点击与聚焦时的浏览器默认黄色外框，同时保留按钮与表单控件的键盘 `:focus-visible` 焦点提示。
 - 全局禁用所有多行文本框（新建日程备注、待办备注、Obsidian 日志模板）的右下角手动拖拽拉伸手柄，统一改为 `width: 100%` + `field-sizing: content` 纵向内容自适应高度（超出上限后内部滚动）。
+- **安装包零风险瘦身**：从 `app.asar` 剔除已被 Vite 打包进 `dist/` 的冗余前端 `node_modules`，Chromium 语言包精简为 `zh-CN` / `en-US`，启用 `compression: "maximum"` 极限压缩并关闭多余 `npmRebuild`。
 
 ## [1.0.2] - 2026-12-21
 
