@@ -172,6 +172,7 @@ export function useGlobalTimers() {
   const lastTrayKeyRef = useRef<string>('')
   const lastFloatKeyRef = useRef<string>('')
   const checkingScheduleRef = useRef<boolean>(false)
+  const prevFocusSessionIdRef = useRef<number | null | undefined>(undefined)
 
   const pushSyncNow = () => {
     const api = window.electronAPI
@@ -215,6 +216,26 @@ export function useGlobalTimers() {
     if (!loaded) return
     return ambientEngine.subscribe(() => pushSyncNow())
   }, [loaded])
+
+  // 开始新专注时自动浮出桌面悬浮窗（不抢占焦点）；忽略初始恢复的旧会话
+  useEffect(() => {
+    if (!loaded) return
+    const curId = focus?.sessionId ?? null
+    if (prevFocusSessionIdRef.current === undefined) {
+      prevFocusSessionIdRef.current = curId
+      return
+    }
+    const startedNewSession = curId !== null && curId !== prevFocusSessionIdRef.current
+    prevFocusSessionIdRef.current = curId
+    if (!startedNewSession) return
+    if (!useStore.getState().settings.autoShowFloatingOnFocus) return
+    pushSyncNow()
+    if (window.electronAPI?.toggleFloatingWindow) {
+      void window.electronAPI.toggleFloatingWindow(true, { inactive: true })
+    } else {
+      useUIStore.getState().setFloatingPreviewOpen(true)
+    }
+  }, [loaded, focus?.sessionId])
 
   // 开始专注或休息时自动收起到点日程提醒条
   useEffect(() => {

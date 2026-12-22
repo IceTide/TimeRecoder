@@ -239,10 +239,13 @@ function persistWindowState(): void {
 
 let savedFloatingPos: { floatingX?: number; floatingY?: number; floatingRight?: number } | null = null
 
-function createFloatingWindow() {
+function createFloatingWindow(opts?: { inactive?: boolean }) {
   if (floatingWindow && !floatingWindow.isDestroyed()) {
-    floatingWindow.show()
-    floatingWindow.focus()
+    if (opts?.inactive) floatingWindow.showInactive()
+    else {
+      floatingWindow.show()
+      floatingWindow.focus()
+    }
     return floatingWindow
   }
 
@@ -298,6 +301,7 @@ function createFloatingWindow() {
     maximizable: false,
     minimizable: false,
     fullscreenable: false,
+    show: false,
     backgroundColor: '#00000000',
     ...(isMac ? { vibrancy: 'hud' as const } : {}),
     webPreferences: {
@@ -337,9 +341,22 @@ function createFloatingWindow() {
     })
   }
 
+  let revealed = false
+  const reveal = () => {
+    if (revealed || !floatingWindow || floatingWindow.isDestroyed()) return
+    revealed = true
+    if (opts?.inactive) floatingWindow.showInactive()
+    else {
+      floatingWindow.show()
+      floatingWindow.focus()
+    }
+  }
+  floatingWindow.once('ready-to-show', reveal)
+
   floatingWindow.webContents.on('did-finish-load', () => {
     if (floatingWindow && !floatingWindow.isDestroyed()) {
       floatingWindow.webContents.send('floating-state', lastFloatingState)
+      setTimeout(reveal, 120)
     }
   })
 
@@ -372,11 +389,11 @@ function createFloatingWindow() {
   return floatingWindow
 }
 
-function toggleFloatingWindow(forceShow?: boolean): boolean {
+function toggleFloatingWindow(forceShow?: boolean, opts?: { inactive?: boolean }): boolean {
   const isOpen = !!floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible()
   const target = forceShow !== undefined ? forceShow : !isOpen
   if (target) {
-    createFloatingWindow()
+    createFloatingWindow(opts)
     return true
   }
   if (floatingWindow && !floatingWindow.isDestroyed()) {
@@ -674,7 +691,7 @@ ipcMain.on('sync-tray-state', (_e, payload: Partial<TraySyncPayload>) => {
 
 ipcMain.handle('set-mini-mode', (_e, enabled: boolean) => applyMiniMode(enabled === true))
 
-ipcMain.handle('toggle-floating-window', (_e, show?: boolean) => toggleFloatingWindow(show))
+ipcMain.handle('toggle-floating-window', (_e, show?: boolean, opts?: { inactive?: boolean }) => toggleFloatingWindow(show, opts))
 
 ipcMain.on('floating-state-sync', (_e, payload: FloatingStatePayload) => {
   lastFloatingState = payload

@@ -424,6 +424,18 @@ export default function SettingsPage() {
                   </div>
                   <div className="setting-row">
                     <div>
+                      <div className="setting-row-title">开始专注时自动显示桌面悬浮窗</div>
+                      <div className="setting-row-desc">点击开始专注后自动浮出置顶计时胶囊，不抢占输入焦点；可随时在悬浮窗菜单中关闭</div>
+                    </div>
+                    <button
+                      className={`switch ${settings.autoShowFloatingOnFocus ? 'on' : ''}`}
+                      onClick={() => void updateSettings({ autoShowFloatingOnFocus: !settings.autoShowFloatingOnFocus })}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+                  <div className="setting-row">
+                    <div>
                       <div className="setting-row-title">日程到点提醒</div>
                       <div className="setting-row-desc">日程开始时推送轻量通知与一键专注操作条，不打断当前进行中的专注</div>
                     </div>

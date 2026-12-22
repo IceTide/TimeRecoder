@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { format } from 'date-fns'
 import {
   CalendarDays, CheckCircle2, Clock, Coffee, Layers, ListTodo, Pause,
-  PenLine, Play, Plus, Search, ShieldAlert, Square, X,
+  PenLine, PictureInPicture2, Play, Plus, Search, ShieldAlert, Square, X,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
@@ -67,6 +67,7 @@ export default function FocusPage() {
 
   const navigate = useUIStore((s) => s.navigate)
   const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen)
+  const toggleFloating = useUIStore((s) => s.toggleFloating)
   const dueEventPrompt = useUIStore((s) => s.dueEventPrompt)
   const setDueEventPrompt = useUIStore((s) => s.setDueEventPrompt)
   const seedDemoData = useStore((s) => s.seedDemoData)
@@ -335,6 +336,14 @@ export default function FocusPage() {
         </div>
 
         <div className="ctx-right">
+          <button
+            className="ctx-pill-btn"
+            title="打开 / 关闭独立桌面悬浮窗 (Ctrl+Shift+M)"
+            onClick={() => void toggleFloating()}
+          >
+            <PictureInPicture2 size={12.5} strokeWidth={1.75} />
+            <span>悬浮窗</span>
+          </button>
           <button
             className="ctx-pill-btn"
             title="命令面板 (Ctrl+K)"

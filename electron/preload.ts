@@ -74,7 +74,8 @@ const api = {
   activeWindowTitle: () => ipcRenderer.invoke('active-window-title') as Promise<string>,
   activeWindowInfo: () => ipcRenderer.invoke('active-window-info') as Promise<string>,
   setMiniMode: (enabled: boolean) => ipcRenderer.invoke('set-mini-mode', enabled) as Promise<boolean>,
-  toggleFloatingWindow: (show?: boolean) => ipcRenderer.invoke('toggle-floating-window', show) as Promise<boolean>,
+  toggleFloatingWindow: (show?: boolean, opts?: { inactive?: boolean }) =>
+    ipcRenderer.invoke('toggle-floating-window', show, opts) as Promise<boolean>,
   syncFloatingState: (payload: FloatingStatePayload) => ipcRenderer.send('floating-state-sync', payload),
   getFloatingState: () => ipcRenderer.invoke('get-floating-state') as Promise<FloatingStatePayload | null>,
   sendFloatingCommand: (cmd: FloatingCommand) => ipcRenderer.send('floating-command', cmd),

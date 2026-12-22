@@ -202,6 +202,7 @@ export interface AppSettings {
   playCompletionSound: boolean
   autoStartBreak: boolean
   autoPlayAmbientOnFocus: boolean
+  autoShowFloatingOnFocus: boolean
   scheduleReminderEnabled: boolean
   autoStartScheduleFocus: boolean
   focusGuardEnabled: boolean
@@ -239,7 +240,7 @@ declare global {
       activeWindowTitle: () => Promise<string>
       activeWindowInfo: () => Promise<string>
       setMiniMode: (enabled: boolean) => Promise<boolean>
-      toggleFloatingWindow: (show?: boolean) => Promise<boolean>
+      toggleFloatingWindow: (show?: boolean, opts?: { inactive?: boolean }) => Promise<boolean>
       syncFloatingState: (payload: FloatingStatePayload) => void
       getFloatingState: () => Promise<FloatingStatePayload | null>
       sendFloatingCommand: (cmd: FloatingCommand) => void
