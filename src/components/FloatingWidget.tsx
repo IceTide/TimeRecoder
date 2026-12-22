@@ -146,6 +146,7 @@ function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inAppPos, 
   const menuOpenRef = useRef(menuOpen)
   menuOpenRef.current = menuOpen
   const [hovered, setHovered] = useState(false)
+  const hoverLeaveTimerRef = useRef<number | null>(null)
   const [dragging, setDragging] = useState(false)
   const draggingRef = useRef(false)
   const lastWindowSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 })
@@ -155,8 +156,35 @@ function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inAppPos, 
   onInAppMoveRef.current = onInAppMove
   const [dismissedEventId, setDismissedEventId] = useState<number | null>(null)
 
-  const effectiveStyle: FloatingWidgetStyle =
-    state.autoHideOnHover && hovered && !menuOpen && !dragging ? 'minimal' : state.widgetStyle
+  const clearHoverLeaveTimer = () => {
+    if (hoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(hoverLeaveTimerRef.current)
+      hoverLeaveTimerRef.current = null
+    }
+  }
+
+  useEffect(() => {
+    if (!standalone) {
+      if (!state.autoHideOnHover) {
+        clearHoverLeaveTimer()
+        setHovered(false)
+      }
+      return () => clearHoverLeaveTimer()
+    }
+    if (!state.autoHideOnHover) {
+      setHovered(false)
+      return
+    }
+    return window.electronAPI?.onFloatingHover?.((nextHovered) => {
+      setHovered(nextHovered)
+    })
+  }, [standalone, state.autoHideOnHover])
+
+  const expandedStyle: FloatingWidgetStyle =
+    state.widgetStyle === 'minimal' ? 'timer' : state.widgetStyle
+  const effectiveStyle: FloatingWidgetStyle = state.autoHideOnHover
+    ? (hovered || menuOpen || dragging ? expandedStyle : 'minimal')
+    : state.widgetStyle
   const isMinimal = effectiveStyle === 'minimal'
   const useNativeDrag = standalone && !isMinimal
   const isBreak = state.mode === 'break'
@@ -167,7 +195,7 @@ function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inAppPos, 
     : null
 
   // 动态测量 pill 尺寸以绘制丝滑环绕进度边框
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = pillRef.current
     if (!el) return
     const sync = () => {
@@ -365,6 +393,17 @@ function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inAppPos, 
     <div
       ref={stackRef}
       className={`rize-stack ${standalone ? 'standalone' : ''}`}
+      onPointerEnter={!standalone && state.autoHideOnHover ? () => {
+        clearHoverLeaveTimer()
+        setHovered(true)
+      } : undefined}
+      onPointerLeave={!standalone && state.autoHideOnHover ? () => {
+        clearHoverLeaveTimer()
+        hoverLeaveTimerRef.current = window.setTimeout(() => {
+          hoverLeaveTimerRef.current = null
+          if (!draggingRef.current && !menuOpenRef.current) setHovered(false)
+        }, 280)
+      } : undefined}
     >
       <div
         ref={pillRef}
@@ -373,9 +412,6 @@ function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inAppPos, 
         tabIndex={0}
         aria-expanded={menuOpen}
         aria-label="TimeRecoder 悬浮计时窗"
-        title={useNativeDrag ? '按住拖动移动位置，点击右侧箭头或右键展开菜单' : isMinimal ? `${state.timeText} · ${shortStatus}（点击展开菜单，拖拽移动）` : '点击展开快捷菜单，拖拽移动位置'}
-        onPointerEnter={() => { if (!draggingRef.current) setHovered(true) }}
-        onPointerLeave={() => { if (!draggingRef.current) setHovered(false) }}
         onPointerDown={useNativeDrag ? undefined : onPillPointerDown}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -590,7 +626,7 @@ function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inAppPos, 
               className="rize-toggle-row"
               onClick={() => onCmd({ type: 'set-auto-hide', enabled: !state.autoHideOnHover })}
             >
-              <span>悬停自动收起</span>
+              <span>自动收起（悬停展开）</span>
               <span className={`switch sm ${state.autoHideOnHover ? 'on' : ''}`}>
                 <span className="switch-knob" />
               </span>
@@ -668,7 +704,14 @@ export function StandaloneFloatingWidget() {
       apply(state)
     }
     window.electronAPI?.getFloatingState?.().then((s) => { if (s) apply(s) })
-    return window.electronAPI?.onFloatingState?.(apply)
+    const offState = window.electronAPI?.onFloatingState?.(apply)
+    const offAlign = window.electronAPI?.onFloatingAlign?.((nextAlign) => {
+      setAlign(nextAlign)
+    })
+    return () => {
+      offState?.()
+      offAlign?.()
+    }
   }, [])
 
   return (

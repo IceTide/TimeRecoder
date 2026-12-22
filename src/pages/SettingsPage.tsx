@@ -285,12 +285,12 @@ export default function SettingsPage() {
 
               <div className="setting-row">
                 <div>
-                  <div className="setting-row-title">悬停自动收起</div>
-                  <div className="setting-row-desc">鼠标移入悬浮胶囊时自动折叠为 44px 极简圆徽，减少视线干扰</div>
+                  <div className="setting-row-title">自动收起（悬停展开）</div>
+                  <div className="setting-row-desc">平时自动收起为 44px 极简圆徽，鼠标悬停时自动展开完整胶囊并支持直接拖动</div>
                 </div>
                 <button
                   className={`switch ${settings.floatingAutoHide ? 'on' : ''}`}
-                  aria-label="切换悬停自动收起"
+                  aria-label="切换自动收起（悬停展开）"
                   onClick={() => void updateSettings({ floatingAutoHide: !settings.floatingAutoHide })}
                 >
                   <span className="switch-knob" />

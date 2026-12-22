@@ -5,9 +5,22 @@
 /* 独立透明悬浮窗宿主模式 */
 html[data-floating-window='1'],
 html[data-floating-window='1'] body,
+html[data-floating-window='1'] #root,
+html[data-floating-window='1'] * {
+  scrollbar-width: none !important;
+}
+
+html[data-floating-window='1'],
+html[data-floating-window='1'] body,
 html[data-floating-window='1'] #root {
   background: transparent !important;
   overflow: hidden !important;
+}
+
+html[data-floating-window='1'] ::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 /* ---------- 实景感极柔自然光影壁纸层 + 互动微尘画布 ---------- */
@@ -660,7 +673,7 @@ html[data-floating-window='1'] #root {
   justify-content: flex-end;
   align-items: flex-start;
   background: transparent;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .rize-host.standalone.align-left {
@@ -703,6 +716,14 @@ html[data-floating-window='1'] #root {
   pointer-events: auto;
   -webkit-app-region: no-drag;
   transition: width 0.2s var(--ease), padding 0.2s var(--ease), box-shadow 0.18s var(--ease);
+}
+
+.rize-host.standalone .rize-pill {
+  transition: box-shadow 0.18s var(--ease);
+}
+
+.rize-pill:focus-visible {
+  outline: none;
 }
 
 .rize-pill:hover {
@@ -791,7 +812,7 @@ html[data-floating-window='1'] #root {
 
 .rize-border-svg {
   position: absolute;
-  inset: 0;
+  inset: -1px;
   pointer-events: none;
   overflow: visible;
 }

@@ -87,6 +87,17 @@ const api = {
   setFloatingIgnoreMouse: (ignore: boolean) => ipcRenderer.send('floating-set-ignore-mouse', ignore),
   resizeFloatingWindow: (width: number, height: number) =>
     ipcRenderer.invoke('floating-resize', { width, height }) as Promise<'left' | 'right'>,
+  onFloatingHover: (handler: (hovered: boolean) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, hovered: boolean) => handler(hovered === true)
+    ipcRenderer.on('floating-hover', listener)
+    return () => ipcRenderer.removeListener('floating-hover', listener)
+  },
+  onFloatingAlign: (handler: (align: 'left' | 'right') => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, align: 'left' | 'right') =>
+      handler(align === 'left' ? 'left' : 'right')
+    ipcRenderer.on('floating-align', listener)
+    return () => ipcRenderer.removeListener('floating-align', listener)
+  },
   onFloatingToggleMenu: (handler: () => void) => {
     const listener = () => handler()
     ipcRenderer.on('floating-toggle-menu', listener)

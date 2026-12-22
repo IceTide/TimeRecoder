@@ -247,6 +247,8 @@ declare global {
       onFloatingState: (handler: (payload: FloatingStatePayload) => void) => () => void
       setFloatingIgnoreMouse: (ignore: boolean) => void
       resizeFloatingWindow: (width: number, height: number) => Promise<'left' | 'right'>
+      onFloatingHover: (handler: (hovered: boolean) => void) => () => void
+      onFloatingAlign: (handler: (align: 'left' | 'right') => void) => () => void
       onFloatingToggleMenu: (handler: () => void) => () => void
       startFloatingDrag: () => void
       moveFloatingDrag: (dx: number, dy: number) => void

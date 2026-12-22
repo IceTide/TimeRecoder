@@ -87,6 +87,104 @@ let ignoreFloatingMovedUntil = 0
 let floatingMoveSaveTimer: ReturnType<typeof setTimeout> | null = null
 let floatingDragSession: FloatingDragSession | null = null
 let floatingDragTimer: ReturnType<typeof setInterval> | null = null
+let floatingHoverTimer: ReturnType<typeof setInterval> | null = null
+let floatingHoverState = false
+let floatingHoverLeaveAt = 0
+
+function computeFloatingAlign(b: Rectangle): 'left' | 'right' {
+  const area = screen.getDisplayMatching(b).workArea
+  return (b.x - area.x) < ((area.x + area.width) - (b.x + b.width)) ? 'left' : 'right'
+}
+
+function pushFloatingAlign(next: 'left' | 'right'): void {
+  if (floatingAlign === next) return
+  floatingAlign = next
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.webContents.send('floating-align', next)
+  }
+}
+
+function isCursorInsideFloating(b: Rectangle, expandedHalo: boolean): boolean {
+  const cur = screen.getCursorScreenPoint()
+  if (expandedHalo) {
+    return (
+      cur.x >= b.x - 10 &&
+      cur.x <= b.x + b.width + 10 &&
+      cur.y >= b.y - 10 &&
+      cur.y <= b.y + b.height + 10
+    )
+  }
+  const padX = b.width > 12 ? 4 : 0
+  const padTop = b.height > 16 ? 4 : 0
+  const padBottom = b.height > 20 ? 8 : 0
+  return (
+    cur.x >= b.x + padX &&
+    cur.x <= b.x + b.width - padX &&
+    cur.y >= b.y + padTop &&
+    cur.y <= b.y + b.height - padBottom
+  )
+}
+
+function stopFloatingHoverWatcher(resetState = true): void {
+  if (floatingHoverTimer) {
+    clearInterval(floatingHoverTimer)
+    floatingHoverTimer = null
+  }
+  floatingHoverLeaveAt = 0
+  if (resetState && floatingHoverState) {
+    floatingHoverState = false
+    if (floatingWindow && !floatingWindow.isDestroyed()) {
+      floatingWindow.webContents.send('floating-hover', false)
+    }
+  } else if (!resetState) {
+    floatingHoverState = false
+  }
+}
+
+function syncFloatingHoverWatcher(seedFromHalo = false): void {
+  if (
+    !floatingWindow ||
+    floatingWindow.isDestroyed() ||
+    !floatingWindow.isVisible() ||
+    !lastFloatingState.autoHideOnHover
+  ) {
+    stopFloatingHoverWatcher(true)
+    return
+  }
+  if (seedFromHalo) {
+    const inside = isCursorInsideFloating(floatingWindow.getBounds(), true)
+    floatingHoverState = inside
+    floatingHoverLeaveAt = 0
+    floatingWindow.webContents.send('floating-hover', inside)
+  }
+  if (floatingHoverTimer) return
+  floatingHoverTimer = setInterval(() => {
+    if (!floatingWindow || floatingWindow.isDestroyed() || !floatingWindow.isVisible()) {
+      stopFloatingHoverWatcher(false)
+      return
+    }
+    if (floatingDragSession?.active) {
+      floatingHoverLeaveAt = 0
+      return
+    }
+    const inside = isCursorInsideFloating(floatingWindow.getBounds(), floatingHoverState)
+    if (inside) {
+      floatingHoverLeaveAt = 0
+      if (!floatingHoverState) {
+        floatingHoverState = true
+        floatingWindow.webContents.send('floating-hover', true)
+      }
+    } else if (floatingHoverState) {
+      if (!floatingHoverLeaveAt) {
+        floatingHoverLeaveAt = Date.now()
+      } else if (Date.now() - floatingHoverLeaveAt >= 280) {
+        floatingHoverState = false
+        floatingHoverLeaveAt = 0
+        floatingWindow.webContents.send('floating-hover', false)
+      }
+    }
+  }, 70)
+}
 
 function clearFloatingMoveSaveTimer(): void {
   if (floatingMoveSaveTimer) {
@@ -170,6 +268,7 @@ interface PersistedWindowState {
   floatingX?: number
   floatingY?: number
   floatingRight?: number
+  floatingAlign?: 'left' | 'right'
 }
 
 const DEFAULT_WINDOW_STATE: PersistedWindowState = { width: 1280, height: 820 }
@@ -189,6 +288,9 @@ function loadWindowState(): PersistedWindowState {
       ...(typeof raw.floatingX === 'number' ? { floatingX: Math.round(raw.floatingX) } : {}),
       ...(typeof raw.floatingY === 'number' ? { floatingY: Math.round(raw.floatingY) } : {}),
       ...(typeof raw.floatingRight === 'number' ? { floatingRight: Math.round(raw.floatingRight) } : {}),
+      ...(raw.floatingAlign === 'left' || raw.floatingAlign === 'right'
+        ? { floatingAlign: raw.floatingAlign }
+        : {}),
     }
     if (typeof raw.x === 'number' && typeof raw.y === 'number') {
       const candidate: Rectangle = { x: Math.round(raw.x), y: Math.round(raw.y), width, height }
@@ -228,7 +330,12 @@ function persistWindowState(): void {
       height: Math.max(620, bounds.height),
       isMaximized,
       ...(floatingBounds
-        ? { floatingX: floatingBounds.x, floatingY: floatingBounds.y, floatingRight: floatingBounds.x + floatingBounds.width }
+        ? {
+            floatingX: floatingBounds.x,
+            floatingY: floatingBounds.y,
+            floatingRight: floatingBounds.x + floatingBounds.width,
+            floatingAlign,
+          }
         : savedFloatingPos ?? {}),
     }
     writeFileSync(file, JSON.stringify(state), 'utf8')
@@ -237,7 +344,12 @@ function persistWindowState(): void {
   }
 }
 
-let savedFloatingPos: { floatingX?: number; floatingY?: number; floatingRight?: number } | null = null
+let savedFloatingPos: {
+  floatingX?: number
+  floatingY?: number
+  floatingRight?: number
+  floatingAlign?: 'left' | 'right'
+} | null = null
 
 function createFloatingWindow(opts?: { inactive?: boolean }) {
   if (floatingWindow && !floatingWindow.isDestroyed()) {
@@ -246,6 +358,7 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
       floatingWindow.show()
       floatingWindow.focus()
     }
+    syncFloatingHoverWatcher()
     return floatingWindow
   }
 
@@ -254,17 +367,20 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
     floatingX: state.floatingX,
     floatingY: state.floatingY,
     floatingRight: state.floatingRight,
+    floatingAlign: state.floatingAlign,
   }
   const primary = screen.getPrimaryDisplay().workArea
-  const w = 220
+  const w = lastFloatingState.autoHideOnHover || lastFloatingState.widgetStyle === 'minimal' ? 72 : 220
   const h = 74
   let x = primary.x + primary.width - w - 12
   let y = primary.y + 12
 
   if (typeof state.floatingY === 'number' && (typeof state.floatingRight === 'number' || typeof state.floatingX === 'number')) {
-    const candX = typeof state.floatingRight === 'number'
-      ? Math.round(state.floatingRight - w)
-      : Math.round(state.floatingX!)
+    const candX = state.floatingAlign === 'left' && typeof state.floatingX === 'number'
+      ? Math.round(state.floatingX)
+      : typeof state.floatingRight === 'number'
+        ? Math.round(state.floatingRight - w)
+        : Math.round(state.floatingX!)
     const candY = Math.round(state.floatingY)
     const candidate: Rectangle = { x: candX, y: candY, width: w, height: h }
     const d = screen.getDisplayMatching(candidate).workArea
@@ -280,12 +396,13 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
   }
 
   const isMac = process.platform === 'darwin'
-  floatingAlign = 'right'
+  floatingAlign = computeFloatingAlign({ x, y, width: w, height: h })
   floatingExpanded = false
   floatingPreExpandY = null
   ignoreFloatingMovedUntil = 0
   clearFloatingMoveSaveTimer()
   stopFloatingDragTimer()
+  stopFloatingHoverWatcher(false)
   floatingDragSession = null
   floatingWindow = new BrowserWindow({
     x,
@@ -350,12 +467,17 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
       floatingWindow.show()
       floatingWindow.focus()
     }
+    syncFloatingHoverWatcher()
   }
   floatingWindow.once('ready-to-show', reveal)
 
   floatingWindow.webContents.on('did-finish-load', () => {
     if (floatingWindow && !floatingWindow.isDestroyed()) {
       floatingWindow.webContents.send('floating-state', lastFloatingState)
+      floatingWindow.webContents.send('floating-align', floatingAlign)
+      if (lastFloatingState.autoHideOnHover) {
+        floatingWindow.webContents.send('floating-hover', floatingHoverState)
+      }
       setTimeout(reveal, 120)
     }
   })
@@ -365,7 +487,15 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
     if (Date.now() < ignoreFloatingMovedUntil || floatingDragSession) return
     floatingPreExpandY = null
     const b = floatingWindow.getBounds()
-    savedFloatingPos = { floatingX: b.x, floatingY: b.y, floatingRight: b.x + b.width }
+    if (!floatingExpanded) {
+      pushFloatingAlign(computeFloatingAlign(b))
+    }
+    savedFloatingPos = {
+      floatingX: b.x,
+      floatingY: b.y,
+      floatingRight: b.x + b.width,
+      floatingAlign,
+    }
     clearFloatingMoveSaveTimer()
     floatingMoveSaveTimer = setTimeout(() => {
       floatingMoveSaveTimer = null
@@ -376,6 +506,7 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
   floatingWindow.on('closed', () => {
     clearFloatingMoveSaveTimer()
     stopFloatingDragTimer()
+    stopFloatingHoverWatcher(false)
     floatingWindow = null
     floatingDragSession = null
     floatingAlign = 'right'
@@ -398,7 +529,12 @@ function toggleFloatingWindow(forceShow?: boolean, opts?: { inactive?: boolean }
   }
   if (floatingWindow && !floatingWindow.isDestroyed()) {
     const b = floatingWindow.getBounds()
-    savedFloatingPos = { floatingX: b.x, floatingY: b.y, floatingRight: b.x + b.width }
+    savedFloatingPos = {
+      floatingX: b.x,
+      floatingY: b.y,
+      floatingRight: b.x + b.width,
+      floatingAlign,
+    }
     persistWindowState()
     floatingWindow.close()
     floatingWindow = null
@@ -661,6 +797,7 @@ app.on('will-quit', () => {
   windowMonitor.dispose()
   clearFloatingMoveSaveTimer()
   stopFloatingDragTimer()
+  stopFloatingHoverWatcher(false)
   floatingDragSession = null
   if (floatingWindow && !floatingWindow.isDestroyed()) {
     floatingWindow.destroy()
@@ -694,10 +831,12 @@ ipcMain.handle('set-mini-mode', (_e, enabled: boolean) => applyMiniMode(enabled 
 ipcMain.handle('toggle-floating-window', (_e, show?: boolean, opts?: { inactive?: boolean }) => toggleFloatingWindow(show, opts))
 
 ipcMain.on('floating-state-sync', (_e, payload: FloatingStatePayload) => {
+  const prevAutoHide = lastFloatingState.autoHideOnHover
   lastFloatingState = payload
   if (floatingWindow && !floatingWindow.isDestroyed()) {
     floatingWindow.webContents.send('floating-state', payload)
   }
+  syncFloatingHoverWatcher(!prevAutoHide && payload.autoHideOnHover)
 })
 
 ipcMain.handle('get-floating-state', () => lastFloatingState)
@@ -708,27 +847,27 @@ ipcMain.on('floating-set-ignore-mouse', () => {
 })
 
 ipcMain.handle('floating-resize', (_e, payload: { width: number; height: number }) => {
-  if (!floatingWindow || floatingWindow.isDestroyed()) return 'right'
+  if (!floatingWindow || floatingWindow.isDestroyed()) return floatingAlign
   const nextW = Math.max(72, Math.min(420, Math.round(Number(payload?.width) || 200)))
   const nextH = Math.max(64, Math.min(540, Math.round(Number(payload?.height) || 74)))
   const b = floatingWindow.getBounds()
   const area = screen.getDisplayMatching(b).workArea
   const nextExpanded = nextH > 110
 
-  if (!floatingExpanded && nextExpanded) {
-    if (b.x + b.width - nextW < area.x + 6 && b.x + nextW <= area.x + area.width - 6) {
-      floatingAlign = 'left'
-    } else {
-      floatingAlign = 'right'
-    }
-    if (b.y + nextH > area.y + area.height - 6) {
-      floatingPreExpandY = b.y
+  let alignUsed: 'left' | 'right' = floatingAlign
+  if (nextW > b.width) {
+    if (alignUsed === 'right' && b.x + b.width - nextW < area.x + 6 && b.x + nextW <= area.x + area.width - 6) {
+      alignUsed = 'left'
+    } else if (alignUsed === 'left' && b.x + nextW > area.x + area.width - 6 && b.x + b.width - nextW >= area.x + 6) {
+      alignUsed = 'right'
     }
   }
+  if (!floatingExpanded && nextExpanded && b.y + nextH > area.y + area.height - 6) {
+    floatingPreExpandY = b.y
+  }
 
-  const alignUsed: 'left' | 'right' = floatingAlign
   let nextX = alignUsed === 'left' ? b.x : Math.round(b.x + b.width - nextW)
-  if (nextExpanded) {
+  if (nextW > b.width || nextExpanded) {
     nextX = Math.max(area.x, Math.min(area.x + area.width - nextW, nextX))
   }
 
@@ -749,11 +888,15 @@ ipcMain.handle('floating-resize', (_e, payload: { width: number; height: number 
     floatingWindow.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH })
   }
 
-  floatingExpanded = nextExpanded
-  if (!nextExpanded) {
-    floatingAlign = 'right'
-    return 'right'
+  if (floatingDragSession) {
+    floatingDragSession.width = nextW
+    floatingDragSession.height = nextH
+    floatingDragSession.originX += (nextX - b.x)
+    floatingDragSession.originY += (nextY - b.y)
   }
+
+  floatingAlign = alignUsed
+  floatingExpanded = nextExpanded
   return alignUsed
 })
 
@@ -802,7 +945,15 @@ ipcMain.on('floating-drag-end', () => {
   floatingDragSession = null
   if (wasActive && floatingWindow && !floatingWindow.isDestroyed()) {
     const b = floatingWindow.getBounds()
-    savedFloatingPos = { floatingX: b.x, floatingY: b.y, floatingRight: b.x + b.width }
+    if (!floatingExpanded) {
+      pushFloatingAlign(computeFloatingAlign(b))
+    }
+    savedFloatingPos = {
+      floatingX: b.x,
+      floatingY: b.y,
+      floatingRight: b.x + b.width,
+      floatingAlign,
+    }
     persistWindowState()
   }
 })
@@ -826,6 +977,11 @@ ipcMain.on('floating-command', (_e, rawCmd: FloatingCommand | string) => {
   if (cmd.type === 'close-floating') {
     toggleFloatingWindow(false)
     return
+  }
+  if (cmd.type === 'set-auto-hide') {
+    const prevAutoHide = lastFloatingState.autoHideOnHover
+    lastFloatingState = { ...lastFloatingState, autoHideOnHover: cmd.enabled }
+    syncFloatingHoverWatcher(!prevAutoHide && cmd.enabled)
   }
   mainWindow?.webContents.send('floating-action', cmd)
 })
