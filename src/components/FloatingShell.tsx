@@ -271,7 +271,7 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
     if (el && el.hasPointerCapture?.(d.pointerId)) {
       try { el.releasePointerCapture(d.pointerId) } catch { /* ignore */ }
     }
-    if (standalone) {
+    if (standalone && !window.electronAPI?.isTauri) {
       window.electronAPI?.endFloatingDrag?.()
     }
     if (allowClick && !d.moved) {
@@ -292,6 +292,17 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
       const cdx = e.clientX - d.startClientX
       const cdy = e.clientY - d.startClientY
       if (!d.moved && (Math.hypot(dx, dy) > 4 || Math.hypot(cdx, cdy) > 4)) {
+        if (standalone && window.electronAPI?.isTauri && window.electronAPI?.startNativeDrag) {
+          const el = pillRef.current
+          if (el && el.hasPointerCapture?.(d.pointerId)) {
+            try { el.releasePointerCapture(d.pointerId) } catch { /* ignore */ }
+          }
+          dragRef.current = null
+          draggingRef.current = false
+          setDragging(false)
+          window.electronAPI.startNativeDrag()
+          return
+        }
         d.moved = true
         draggingRef.current = true
         setDragging(true)
@@ -340,7 +351,7 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
       originY: inAppPos?.y ?? 0,
       moved: false,
     }
-    if (standalone) {
+    if (standalone && !window.electronAPI?.isTauri) {
       window.electronAPI?.startFloatingDrag?.()
     }
   }

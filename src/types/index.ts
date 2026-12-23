@@ -441,6 +441,7 @@ declare global {
       onAppAction: (handler: (action: string) => void) => () => void
       onPowerEvent: (handler: (event: SystemPowerEvent) => void) => () => void
       onWindowVisibility: (handler: (visible: boolean) => void) => () => void
+      onWindowSizeMove?: (handler: (active: boolean) => void) => () => void
       onFloatingOpenChange: (handler: (open: boolean) => void) => () => void
       isFloatingOpen: () => Promise<boolean>
       quitReady: () => void

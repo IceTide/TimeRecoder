@@ -48,7 +48,8 @@
   will-change: auto;
 }
 
-html[data-resizing='1'] .ambient-wallpaper {
+html[data-resizing='1'] .ambient-wallpaper,
+html[data-moving='1'] .ambient-wallpaper {
   animation-play-state: paused !important;
   will-change: auto;
 }

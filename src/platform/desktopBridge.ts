@@ -109,6 +109,8 @@ export function initDesktopBridge(): void {
     onPowerEvent: (handler) => subscribe<SystemPowerEvent>('system-power', handler),
     onWindowVisibility: (handler) =>
       subscribe<boolean>('window-visibility', (v) => handler(v === true)),
+    onWindowSizeMove: (handler) =>
+      subscribe<boolean>('window-sizemove', (v) => handler(v === true)),
     onFloatingOpenChange: (handler) =>
       subscribe<boolean>('floating-open-change', (v) => handler(v === true)),
     isFloatingOpen: () => invoke<boolean>('is_floating_open'),

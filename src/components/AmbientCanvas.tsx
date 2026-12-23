@@ -47,6 +47,7 @@ export default function AmbientCanvas() {
   const focusRef = useRef(isFocusing)
   focusRef.current = isFocusing
   const isResizingRef = useRef(false)
+  const isMovingRef = useRef(false)
   const onResizeSettledRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
@@ -64,12 +65,20 @@ export default function AmbientCanvas() {
         onResizeSettledRef.current?.()
       }, 180)
     }
+    const offSizeMove = window.electronAPI?.onWindowSizeMove?.((active) => {
+      isMovingRef.current = active
+      if (active) document.documentElement.dataset.moving = '1'
+      else delete document.documentElement.dataset.moving
+    })
     window.addEventListener('resize', onResize, { passive: true })
     return () => {
       if (settleTimer) window.clearTimeout(settleTimer)
       window.removeEventListener('resize', onResize)
+      offSizeMove?.()
       isResizingRef.current = false
+      isMovingRef.current = false
       delete document.documentElement.dataset.resizing
+      delete document.documentElement.dataset.moving
     }
   }, [])
 
@@ -102,7 +111,7 @@ export default function AmbientCanvas() {
 
     const flush = () => {
       raf = 0
-      if (isResizingRef.current) return
+      if (isResizingRef.current || isMovingRef.current) return
       const e = pendingEvent
       if (!e) return
       const target = (e.target as HTMLElement | null)?.closest?.(
@@ -327,7 +336,7 @@ export default function AmbientCanvas() {
     }
 
     const loop = (now: number) => {
-      if (!isResizingRef.current && now - lastDrawAt >= FRAME_INTERVAL_MS) {
+      if (!isResizingRef.current && !isMovingRef.current && now - lastDrawAt >= FRAME_INTERVAL_MS) {
         lastDrawAt = now
         drawFrame()
       }

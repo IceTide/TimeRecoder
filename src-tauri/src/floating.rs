@@ -178,7 +178,8 @@ pub fn sync_hover_watcher(app: &AppHandle, seed_from_halo: bool) {
                 let state = app_handle.state::<AppState>();
                 let (dragging, hover_active) = {
                     let rt = state.floating.lock().unwrap();
-                    let d = rt.drag_session.as_ref().map(|s| s.active).unwrap_or(false);
+                    let d = rt.drag_session.as_ref().map(|s| s.active).unwrap_or(false)
+                        || win_monitor::is_floating_in_size_move();
                     (d, rt.hover_active)
                 };
                 if dragging {
@@ -331,6 +332,10 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
     if let Some((px, py)) = pos_phys {
         let _ = win.set_position(PhysicalPosition::new(px, py));
     }
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win_monitor::install_smooth_resize_subclass(hwnd.0 as isize, app.clone(), true);
+    }
     let align = compute_align(&win);
     {
         let mut rt = state.floating.lock().unwrap();
@@ -348,7 +353,7 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
                     .ignore_moved_until
                     .map(|t| Instant::now() < t)
                     .unwrap_or(false);
-                timed || rt.drag_session.is_some()
+                timed || rt.drag_session.is_some() || win_monitor::is_floating_in_size_move()
             };
             if should_ignore {
                 return;
@@ -713,6 +718,42 @@ pub fn move_drag(app: &AppHandle) {
             })
             .ok();
     }
+}
+
+pub fn on_floating_native_drag_end(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(FLOATING_LABEL) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let is_expanded = state.floating.lock().unwrap().expanded;
+    let computed_align = if !is_expanded {
+        Some(compute_align(&win))
+    } else {
+        None
+    };
+    let next_align = {
+        let mut rt = state.floating.lock().unwrap();
+        rt.pre_expand_y = None;
+        if let Some(a) = computed_align {
+            if !rt.expanded {
+                let changed = a != rt.align;
+                rt.align = a.clone();
+                if changed {
+                    Some(a)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some(a) = next_align {
+        let _ = app.emit_to(FLOATING_LABEL, "floating-align", a);
+    }
+    persist_floating_bounds(app, &win);
 }
 
 pub fn end_drag(app: &AppHandle) {
