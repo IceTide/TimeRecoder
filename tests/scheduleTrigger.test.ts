@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  calcCenteredSlotStartMin,
   calcEventFocusMinutes,
   eventTriggerKey,
   findDueScheduleEvent,
@@ -75,4 +76,24 @@ test('shouldAutoStartSchedule enforces all guardrails strictly', () => {
   assert.equal(shouldAutoStartSchedule({ type: 'task' }, { ...base, hasActiveFocus: true }), false)
   assert.equal(shouldAutoStartSchedule({ type: 'task' }, { ...base, hasActiveBreak: true }), false)
   assert.equal(shouldAutoStartSchedule({ type: 'task' }, { ...base, isIdleAfk: true }), false)
+})
+
+test('calcCenteredSlotStartMin centers default slot vertically on cursor and clamps bounds', () => {
+  const pxPerMin = 52 / 60
+  // Cursor at 19:45 -> 60m slot centered is 19:15–20:15
+  assert.equal(calcCenteredSlotStartMin((19 * 60 + 45) * pxPerMin, pxPerMin, 60, 15), 19 * 60 + 15)
+  // Cursor at 19:30 -> 60m slot centered is 19:00–20:00
+  assert.equal(calcCenteredSlotStartMin((19 * 60 + 30) * pxPerMin, pxPerMin, 60, 15), 19 * 60)
+  // Rounding symmetry near 15m boundary: 19:38 -> 19:15, 19:37 -> 19:00
+  assert.equal(calcCenteredSlotStartMin((19 * 60 + 38) * pxPerMin, pxPerMin, 60, 15), 19 * 60 + 15)
+  assert.equal(calcCenteredSlotStartMin((19 * 60 + 37) * pxPerMin, pxPerMin, 60, 15), 19 * 60)
+  // Clamp top and bottom
+  assert.equal(calcCenteredSlotStartMin(5 * pxPerMin, pxPerMin, 60, 15), 0)
+  assert.equal(calcCenteredSlotStartMin(-20, pxPerMin, 60, 15), 0)
+  assert.equal(calcCenteredSlotStartMin((23 * 60 + 55) * pxPerMin, pxPerMin, 60, 15), 23 * 60)
+  assert.equal(calcCenteredSlotStartMin(9999, pxPerMin, 60, 15), 23 * 60)
+  // Invalid inputs return 0 safely
+  assert.equal(calcCenteredSlotStartMin(100, 0, 60, 15), 0)
+  assert.equal(calcCenteredSlotStartMin(NaN, pxPerMin, 60, 15), 0)
+  assert.equal(calcCenteredSlotStartMin(100, -1, 60, 15), 0)
 })

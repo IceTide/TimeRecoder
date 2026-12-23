@@ -10,7 +10,7 @@ use std::fs::{self, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, Theme,
 };
@@ -41,7 +41,8 @@ pub struct AppState {
     pub main_hide_gen: Arc<AtomicU64>,
     pub creating_main: Arc<AtomicBool>,
     pub creating_floating: Arc<AtomicBool>,
-    pub bounds_save_gen: Arc<AtomicU64>,
+    pub bounds_save_due: Arc<Mutex<Option<Instant>>>,
+    pub bounds_saver_active: Arc<AtomicBool>,
     pub pending_app_action: Mutex<Option<String>>,
 }
 
@@ -84,7 +85,8 @@ impl AppState {
             main_hide_gen: Arc::new(AtomicU64::new(0)),
             creating_main: Arc::new(AtomicBool::new(false)),
             creating_floating: Arc::new(AtomicBool::new(false)),
-            bounds_save_gen: Arc::new(AtomicU64::new(0)),
+            bounds_save_due: Arc::new(Mutex::new(None)),
+            bounds_saver_active: Arc::new(AtomicBool::new(false)),
             pending_app_action: Mutex::new(None),
         }
     }
@@ -140,6 +142,10 @@ pub fn show_main_window_with_action(app: &AppHandle, action: Option<&str>) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
+        }
         let _ = app.emit_to("main", "window-visibility", true);
         if let Some(act) = action {
             let _ = app.emit_to("main", "app-action", act);
@@ -172,42 +178,55 @@ pub fn toggle_main_window(app: &AppHandle) {
 }
 
 pub fn schedule_persist_main_bounds(app: &AppHandle) {
-    let Some(win) = app.get_webview_window("main") else {
-        return;
-    };
     let state = app.state::<AppState>();
     if *state.mini_mode.lock().unwrap() {
         return;
     }
-    let is_max = win.is_maximized().unwrap_or(false);
-    let bounds = if !is_max {
-        match (win.outer_position(), win.outer_size(), win.scale_factor()) {
-            (Ok(pos), Ok(sz), Ok(scale)) => Some((pos, sz, scale)),
-            _ => None,
-        }
-    } else {
-        None
-    };
     {
-        let mut ws = state.window_state.lock().unwrap();
-        ws.is_maximized = Some(is_max);
-        if let Some((pos, sz, scale)) = bounds {
-            ws.x = Some(pos.x);
-            ws.y = Some(pos.y);
-            ws.width = ((sz.width as f64) / scale).round().max(920.0) as u32;
-            ws.height = ((sz.height as f64) / scale).round().max(620.0) as u32;
-        }
+        let mut due = state.bounds_save_due.lock().unwrap();
+        *due = Some(Instant::now() + Duration::from_millis(350));
     }
-    let gen = state.bounds_save_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    if state
+        .bounds_saver_active
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let due_lock = state.bounds_save_due.clone();
+    let active_flag = state.bounds_saver_active.clone();
     let app_bg = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(350));
-        let st = app_bg.state::<AppState>();
-        if st.bounds_save_gen.load(Ordering::SeqCst) != gen {
-            return;
+    std::thread::spawn(move || loop {
+        let next_due = *due_lock.lock().unwrap();
+        let Some(target) = next_due else {
+            active_flag.store(false, Ordering::SeqCst);
+            if due_lock.lock().unwrap().is_some()
+                && active_flag
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            {
+                continue;
+            }
+            break;
+        };
+        let now = Instant::now();
+        if now < target {
+            std::thread::sleep(target - now);
+            continue;
         }
-        let snapshot = st.window_state.lock().unwrap().clone();
-        save_window_state(&app_bg, &snapshot);
+        *due_lock.lock().unwrap() = None;
+        persist_main_bounds(&app_bg);
+        #[cfg(windows)]
+        {
+            let app_mt = app_bg.clone();
+            let _ = app_bg.run_on_main_thread(move || {
+                if let Some(w) = app_mt.get_webview_window("main") {
+                    if let Ok(hwnd) = w.hwnd() {
+                        win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
+                    }
+                }
+            });
+        }
     });
 }
 

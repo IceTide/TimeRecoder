@@ -55,6 +55,12 @@
   box-shadow: var(--card-highlight), var(--shadow-md);
 }
 
+/* 避免在已模糊的玻璃容器内重复叠加二级 backdrop-filter GPU 采样 */
+:is(.card, .modal-panel, .drawer-panel, .spatial-popover) :is(.btn.ghost, .btn.subtle, .input, .select, .textarea, .segmented, .chip) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .card-pad {
   padding: 20px 22px;
 }
@@ -597,8 +603,6 @@ button.chip.active {
   font-weight: 500;
   color: var(--text-faint);
   background: var(--surface-2);
-  backdrop-filter: var(--glass-blur-sm);
-  -webkit-backdrop-filter: var(--glass-blur-sm);
   border: 1px solid var(--border);
   box-shadow: inset 0 -1px 0 var(--border-soft);
   white-space: nowrap;

@@ -46,6 +46,32 @@ export default function AmbientCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const focusRef = useRef(isFocusing)
   focusRef.current = isFocusing
+  const isResizingRef = useRef(false)
+  const onResizeSettledRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    let settleTimer = 0
+    const onResize = () => {
+      if (!isResizingRef.current) {
+        isResizingRef.current = true
+        document.documentElement.dataset.resizing = '1'
+      }
+      if (settleTimer) window.clearTimeout(settleTimer)
+      settleTimer = window.setTimeout(() => {
+        settleTimer = 0
+        isResizingRef.current = false
+        delete document.documentElement.dataset.resizing
+        onResizeSettledRef.current?.()
+      }, 150)
+    }
+    window.addEventListener('resize', onResize, { passive: true })
+    return () => {
+      if (settleTimer) window.clearTimeout(settleTimer)
+      window.removeEventListener('resize', onResize)
+      isResizingRef.current = false
+      delete document.documentElement.dataset.resizing
+    }
+  }, [])
 
   useEffect(() => {
     const syncVisibility = () => setWindowVisible(!document.hidden)
@@ -76,6 +102,7 @@ export default function AmbientCanvas() {
 
     const flush = () => {
       raf = 0
+      if (isResizingRef.current) return
       const e = pendingEvent
       if (!e) return
       const target = (e.target as HTMLElement | null)?.closest?.(
@@ -252,33 +279,29 @@ export default function AmbientCanvas() {
       }
     }
 
-    let resizeTimer = 0
-    const onResize = () => {
-      if (resizeTimer) window.clearTimeout(resizeTimer)
-      resizeTimer = window.setTimeout(() => {
-        resizeTimer = 0
-        const prevW = width
-        const prevH = height
-        const nextW = Math.max(1, window.innerWidth)
-        const nextH = Math.max(1, window.innerHeight)
-        if (nextW === prevW && nextH === prevH) return
-        const sx = nextW / Math.max(1, prevW)
-        const sy = nextH / Math.max(1, prevH)
-        for (const p of particles) {
-          p.x *= sx
-          p.y *= sy
-        }
-        applyCanvasSize(nextW, nextH)
-        drawFrame()
-      }, 140)
+    const handleResizeSettled = () => {
+      const prevW = width
+      const prevH = height
+      const nextW = Math.max(1, window.innerWidth)
+      const nextH = Math.max(1, window.innerHeight)
+      if (nextW === prevW && nextH === prevH) return
+      const sx = nextW / Math.max(1, prevW)
+      const sy = nextH / Math.max(1, prevH)
+      for (const p of particles) {
+        p.x *= sx
+        p.y *= sy
+      }
+      applyCanvasSize(nextW, nextH)
+      drawFrame()
     }
+    onResizeSettledRef.current = handleResizeSettled
 
     drawFrame()
     if (!windowFocused || reduced) {
-      window.addEventListener('resize', onResize)
       return () => {
-        if (resizeTimer) window.clearTimeout(resizeTimer)
-        window.removeEventListener('resize', onResize)
+        if (onResizeSettledRef.current === handleResizeSettled) {
+          onResizeSettledRef.current = null
+        }
       }
     }
 
@@ -304,23 +327,23 @@ export default function AmbientCanvas() {
     }
 
     const loop = (now: number) => {
-      if (now - lastDrawAt >= FRAME_INTERVAL_MS) {
+      if (!isResizingRef.current && now - lastDrawAt >= FRAME_INTERVAL_MS) {
         lastDrawAt = now
         drawFrame()
       }
       rafId = window.requestAnimationFrame(loop)
     }
 
-    window.addEventListener('resize', onResize)
     window.addEventListener('pointermove', onMove, { passive: true })
     window.addEventListener('pointerleave', onLeave)
     window.addEventListener('pointerdown', onDown, { passive: true })
     rafId = window.requestAnimationFrame(loop)
 
     return () => {
-      if (resizeTimer) window.clearTimeout(resizeTimer)
+      if (onResizeSettledRef.current === handleResizeSettled) {
+        onResizeSettledRef.current = null
+      }
       window.cancelAnimationFrame(rafId)
-      window.removeEventListener('resize', onResize)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerleave', onLeave)
       window.removeEventListener('pointerdown', onDown)

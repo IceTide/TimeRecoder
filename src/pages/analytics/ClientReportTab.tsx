@@ -219,7 +219,7 @@ export default function ClientReportTab({ initialProjectId = 'all' }: Props) {
 
             <div className="card chart-card">
               <div className="card-title">类别分布</div>
-              <ResponsiveContainer width="100%" height={200}>
+              <ResponsiveContainer width="100%" height={200} debounce={100}>
                 <PieChart>
                   <Pie data={byCategory} dataKey="sec" nameKey="name" innerRadius={50} outerRadius={78} paddingAngle={byCategory.length > 1 ? 3 : 0} cornerRadius={byCategory.length > 1 ? 4 : 0} stroke="none">
                     {byCategory.map((c) => <Cell key={c.key} fill={c.color} />)}
@@ -235,7 +235,7 @@ export default function ClientReportTab({ initialProjectId = 'all' }: Props) {
 
           <div className="card chart-card">
             <div className="card-title" style={{ marginBottom: 10 }}>每日投入（分钟）</div>
-            <ResponsiveContainer width="100%" height={210}>
+            <ResponsiveContainer width="100%" height={210} debounce={100}>
               <BarChart data={byDay} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                 <defs>
                   <linearGradient id="clientBarGrad" x1="0" y1="0" x2="0" y2="1">

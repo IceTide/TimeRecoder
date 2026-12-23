@@ -4,7 +4,7 @@
    ========================================================================== */
 
 :root {
-  --frost-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 140 140' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)' opacity='0.064'/%3E%3C/svg%3E");
+  --frost-grain: url('../assets/textures/frost-grain-dark.png');
 }
 
 :root,
@@ -28,8 +28,8 @@
   --surface-hover: rgba(255, 255, 255, 0.08);
 
   /* 高扩散低饱和磨砂模糊 */
-  --glass-blur: blur(52px) saturate(108%) brightness(0.96);
-  --glass-blur-sm: blur(26px) saturate(106%);
+  --glass-blur: blur(28px) saturate(108%) brightness(0.96);
+  --glass-blur-sm: blur(14px) saturate(105%);
 
   /* 克制哑光边框 */
   --glass-edge: rgba(255, 255, 255, 0.12);
@@ -86,7 +86,7 @@
 [data-theme='light'] {
   color-scheme: light;
 
-  --frost-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 140 140' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)' opacity='0.052'/%3E%3C/svg%3E");
+  --frost-grain: url('../assets/textures/frost-grain-light.png');
 
   --bg: #F2F2F5;
   --bg-deep: rgba(255, 255, 255, 0.80);
@@ -104,8 +104,8 @@
   --surface-3: rgba(0, 0, 0, 0.068);
   --surface-hover: rgba(0, 0, 0, 0.05);
 
-  --glass-blur: blur(52px) saturate(106%) brightness(1.02);
-  --glass-blur-sm: blur(26px) saturate(104%);
+  --glass-blur: blur(28px) saturate(106%) brightness(1.02);
+  --glass-blur-sm: blur(14px) saturate(104%);
 
   --glass-edge: rgba(255, 255, 255, 0.58);
   --border: rgba(255, 255, 255, 0.56);
@@ -160,8 +160,18 @@
 
 /* 模糊强度切换 */
 [data-glass='standard'] {
-  --glass-blur: blur(28px) saturate(104%);
-  --glass-blur-sm: blur(14px) saturate(102%);
+  --glass-blur: blur(16px) saturate(104%);
+  --glass-blur-sm: blur(8px) saturate(102%);
+}
+
+/* 窗口实时拖拽缩放期间柔和降低模糊半径，保持磨砂质感无闪变并消除掉帧 */
+html[data-resizing='1'] {
+  --glass-blur: blur(10px) saturate(106%) brightness(0.97);
+  --glass-blur-sm: blur(6px) saturate(103%);
+}
+html[data-resizing='1'][data-theme='light'] {
+  --glass-blur: blur(10px) saturate(104%) brightness(1.01);
+  --glass-blur-sm: blur(6px) saturate(102%);
 }
 
 /* 5 套克制低饱和矿物强调色（31–48% 饱和度，保留浅空淡蓝） */

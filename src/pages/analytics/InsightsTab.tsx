@@ -127,7 +127,7 @@ export default function InsightsTab() {
             近 8 周专注趋势
           </div>
           <div className="card-sub" style={{ marginBottom: 10 }}>单位：分钟</div>
-          <ResponsiveContainer width="100%" height={220}>
+          <ResponsiveContainer width="100%" height={220} debounce={100}>
             <AreaChart data={eightWeeks} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
               <defs>
                 <linearGradient id="insightsAreaGrad" x1="0" y1="0" x2="0" y2="1">

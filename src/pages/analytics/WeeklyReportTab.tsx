@@ -168,7 +168,7 @@ export default function WeeklyReportTab() {
             <div className="charts-grid" style={{ marginBottom: 0 }}>
               <div className="card chart-card">
                 <div className="card-title">类别分布</div>
-                <ResponsiveContainer width="100%" height={200}>
+                <ResponsiveContainer width="100%" height={200} debounce={100}>
                   <PieChart>
                     <Pie data={byCategory} dataKey="sec" nameKey="name" innerRadius={50} outerRadius={78} paddingAngle={byCategory.length > 1 ? 3 : 0} cornerRadius={byCategory.length > 1 ? 4 : 0} stroke="none">
                       {byCategory.map((d) => <Cell key={d.key} fill={d.color} />)}
@@ -202,7 +202,7 @@ export default function WeeklyReportTab() {
             <div className="card chart-card">
               <div className="card-title">每日专注</div>
               <div className="card-sub" style={{ marginBottom: 10 }}>虚线为每日目标 {goalMin} 分钟</div>
-              <ResponsiveContainer width="100%" height={220}>
+              <ResponsiveContainer width="100%" height={220} debounce={100}>
                 <BarChart data={daily} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border-soft)" />
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--text-faint)' }} axisLine={false} tickLine={false} />

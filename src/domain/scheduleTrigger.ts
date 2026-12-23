@@ -76,3 +76,21 @@ export function shouldAutoStartSchedule(
     !opts.isIdleAfk,
   )
 }
+
+/**
+ * 将时间轴上的鼠标 Y 偏移映射为“以指针为垂直中心”的默认时段起始分钟数，
+ * 并按 snapMin 对齐、钳制在 [0, 24*60 - durationMin] 内。
+ */
+export function calcCenteredSlotStartMin(
+  offsetY: number,
+  pxPerMin: number,
+  durationMin = 60,
+  snapMin = 15,
+): number {
+  if (!Number.isFinite(offsetY) || !Number.isFinite(pxPerMin) || pxPerMin <= 0) return 0
+  const safeDur = Math.max(15, Math.min(24 * 60, durationMin))
+  const safeSnap = Math.max(1, snapMin)
+  const cursorMin = offsetY / pxPerMin
+  const centered = Math.round((cursorMin - safeDur / 2) / safeSnap) * safeSnap
+  return Math.max(0, Math.min(centered, 24 * 60 - safeDur))
+}

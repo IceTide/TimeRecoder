@@ -10,6 +10,7 @@
   overflow: hidden;
   pointer-events: none;
   background: var(--bg);
+  contain: strict;
 }
 
 .ambient-wallpaper {
@@ -47,6 +48,18 @@
   will-change: auto;
 }
 
+html[data-resizing='1'] .ambient-wallpaper {
+  animation-play-state: paused !important;
+  will-change: auto;
+}
+
+html[data-resizing='1'] .card,
+html[data-resizing='1'] .spatial-bar,
+html[data-resizing='1'] .bento-card,
+html[data-resizing='1'] .timeline-card {
+  transition: none !important;
+}
+
 @keyframes wallpaper-breathe {
   from { transform: translate3d(0, 0, 0) scale(1); }
   to { transform: translate3d(-1.2%, -0.8%, 0) scale(1.03); }
@@ -67,9 +80,9 @@
   position: absolute;
   inset: 0;
   opacity: 0.02;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-image: url('../assets/textures/wallpaper-grain.png');
   background-repeat: repeat;
-  background-size: 180px 180px;
+  background-size: 128px 128px;
 }
 
 [data-theme='light'] .wallpaper-grain {
@@ -441,8 +454,8 @@
   background-image: var(--frost-grain), linear-gradient(160deg, var(--glass-bg-strong) 0%, var(--glass-bg-strong) 100%);
   background-repeat: repeat, no-repeat;
   background-size: 140px 140px, 100% 100%;
-  backdrop-filter: blur(44px) saturate(108%);
-  -webkit-backdrop-filter: blur(44px) saturate(108%);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--border-strong);
   box-shadow: var(--card-highlight), var(--shadow-lg);
   overflow: hidden;

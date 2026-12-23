@@ -253,7 +253,7 @@ export default function OverviewTab() {
           {byCategory.length ? (
             <>
               <div className="donut-stage">
-                <ResponsiveContainer width="100%" height={206}>
+                <ResponsiveContainer width="100%" height={206} debounce={100}>
                   <PieChart>
                     <Pie data={byCategory} dataKey="min" nameKey="name" innerRadius={64} outerRadius={88} paddingAngle={byCategory.length > 1 ? 3 : 0} cornerRadius={byCategory.length > 1 ? 4 : 0} stroke="none">
                       {byCategory.map((d) => <Cell key={d.key} fill={d.color} />)}
@@ -286,7 +286,7 @@ export default function OverviewTab() {
           <div className="card-title">{range === 'today' ? '今日时段分布' : '每日投入趋势'}</div>
           <div className="card-sub">单位：分钟</div>
           {trendData.length ? (
-            <ResponsiveContainer width="100%" height={268}>
+            <ResponsiveContainer width="100%" height={268} debounce={100}>
               <BarChart data={trendData} margin={{ top: 12, right: 8, left: -18, bottom: 0 }}>
                 <defs>
                   <linearGradient id="overviewBarGrad" x1="0" y1="0" x2="0" y2="1">

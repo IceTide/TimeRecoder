@@ -86,9 +86,20 @@ export default function FocusPage() {
   })
 
   useEffect(() => {
-    const onResize = () => setDialDiameter(computeDialDiameter())
+    let raf = 0
+    const onResize = () => {
+      if (raf) return
+      raf = window.requestAnimationFrame(() => {
+        raf = 0
+        const next = computeDialDiameter()
+        setDialDiameter((prev) => (prev === next ? prev : next))
+      })
+    }
     window.addEventListener('resize', onResize, { passive: true })
-    return () => window.removeEventListener('resize', onResize)
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf)
+      window.removeEventListener('resize', onResize)
+    }
   }, [])
 
   useEffect(() => {

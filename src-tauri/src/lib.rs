@@ -72,12 +72,6 @@ pub fn configure_main_window(app: &AppHandle, win: &WebviewWindow, show: bool) {
             }
         }
         WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-            #[cfg(windows)]
-            if let Some(w) = app_evt.get_webview_window("main") {
-                if let Ok(hwnd) = w.hwnd() {
-                    win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
-                }
-            }
             commands::schedule_persist_main_bounds(&app_evt);
         }
         _ => {}
@@ -99,6 +93,10 @@ pub fn create_main_window(app: &AppHandle, show: bool) -> tauri::Result<WebviewW
             let _ = existing.unminimize();
             let _ = existing.show();
             let _ = existing.set_focus();
+            #[cfg(windows)]
+            if let Ok(hwnd) = existing.hwnd() {
+                win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
+            }
         }
         return Ok(existing);
     }

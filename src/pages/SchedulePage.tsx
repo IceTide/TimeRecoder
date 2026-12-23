@@ -11,7 +11,7 @@ import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import { downloadIcs, eventIdentity, parseIcs } from '../domain/ics'
-import { calcEventFocusMinutes } from '../domain/scheduleTrigger'
+import { calcCenteredSlotStartMin, calcEventFocusMinutes } from '../domain/scheduleTrigger'
 import { CATEGORY_LABEL, fmtDurationShort, fmtTime } from '../domain/time'
 import type { CalendarEvent, EventType, Task } from '../types'
 
@@ -28,6 +28,8 @@ const PX_PER_MIN = ROW_HEIGHT / 60
 const TIMELINE_HEIGHT = 24 * ROW_HEIGHT
 const MIN_BLOCK_HEIGHT = 28
 const SNAP_MIN = 5
+const DEFAULT_CREATE_MIN = 60
+const CREATE_SNAP_MIN = 15
 
 interface DragState {
   id: number
@@ -235,11 +237,15 @@ export default function SchedulePage() {
   const createAt = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('.ev-block')) return
     const rect = e.currentTarget.getBoundingClientRect()
-    const rawMin = Math.round(((e.clientY - rect.top) / PX_PER_MIN) / SNAP_MIN) * SNAP_MIN
-    const minutes = Math.max(0, Math.min(rawMin, 23 * 60))
+    const minutes = calcCenteredSlotStartMin(
+      e.clientY - rect.top,
+      PX_PER_MIN,
+      DEFAULT_CREATE_MIN,
+      CREATE_SNAP_MIN,
+    )
     const next = emptyEvent(day)
     next.startAt = dayStart + minutes * 60_000
-    next.endAt = Math.min(dayEnd, next.startAt + 3600_000)
+    next.endAt = Math.min(dayEnd, next.startAt + DEFAULT_CREATE_MIN * 60_000)
     setEditing(next)
   }
 
@@ -435,8 +441,14 @@ export default function SchedulePage() {
                       return
                     }
                     const rect = e.currentTarget.getBoundingClientRect()
-                    const rawMin = Math.floor(((e.clientY - rect.top) / PX_PER_MIN) / 15) * 15
-                    setHoverMin(Math.max(0, Math.min(rawMin, 23 * 60)))
+                    setHoverMin(
+                      calcCenteredSlotStartMin(
+                        e.clientY - rect.top,
+                        PX_PER_MIN,
+                        DEFAULT_CREATE_MIN,
+                        CREATE_SNAP_MIN,
+                      ),
+                    )
                   }}
                   onPointerLeave={() => setHoverMin(null)}
                 >
@@ -446,9 +458,9 @@ export default function SchedulePage() {
                   {hoverMin !== null && !drag && (
                     <div
                       className="tl-hover-ghost"
-                      style={{ top: hoverMin * PX_PER_MIN, height: 60 * PX_PER_MIN }}
+                      style={{ top: hoverMin * PX_PER_MIN, height: DEFAULT_CREATE_MIN * PX_PER_MIN }}
                     >
-                      {fmtTime(dayStart + hoverMin * 60_000)} – {fmtTime(dayStart + (hoverMin + 60) * 60_000)} · 点击创建
+                      {fmtTime(dayStart + hoverMin * 60_000)} – {fmtTime(dayStart + (hoverMin + DEFAULT_CREATE_MIN) * 60_000)} · 点击创建
                     </div>
                   )}
 
