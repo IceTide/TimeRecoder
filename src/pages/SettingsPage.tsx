@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  Activity, BookOpen, Database, Download, Info, Keyboard, Moon, Palette,
+  Activity, BookOpen, Database, Download, FolderOpen, Info, Keyboard, Moon, Palette,
   Plus, RotateCcw, ShieldCheck, SlidersHorizontal, Sun, Timer, Trash2, Upload, Volume2,
 } from 'lucide-react'
 import EmptyState from '../components/EmptyState'
 import Modal from '../components/Modal'
 import ObsidianSettings from '../components/ObsidianSettings'
 import appIcon from '../assets/app-icon.png'
-import { exportBackup, importBackup, validateBackup } from '../db/database'
+import { exportBackup, flushDiskDbSync, importBackup, validateBackup } from '../db/database'
 import { DEFAULT_AUTO_RULES, makeRuleId } from '../domain/classify'
 import { blockRuleKey } from '../domain/focusGuard'
 import { learnedRuleKey, learnRules } from '../domain/smartClassify'
@@ -18,7 +18,7 @@ import { CATEGORY_LABEL, CATEGORY_LIST } from '../domain/time'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
-import type { AccentPreset, BlockRule, ClassifyRule, SettingsSection, TimeCategory } from '../types'
+import type { AccentPreset, BlockRule, ClassifyRule, SettingsSection, StorageInfo, TimeCategory } from '../types'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
   { id: 'appearance', label: '外观与主题', icon: Palette },
@@ -71,11 +71,53 @@ export default function SettingsPage() {
   const [newBlockKw, setNewBlockKw] = useState('')
   const [newBlockScope, setNewBlockScope] = useState<BlockRule['scope']>('title')
   const [confirmReset, setConfirmReset] = useState(false)
+  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null)
+  const [migratingStorage, setMigratingStorage] = useState(false)
+  const isTauri = Boolean(window.electronAPI?.isTauri)
   const isWin = /win/i.test(navigator.platform || navigator.userAgent)
 
   useEffect(() => {
     window.electronAPI?.getVersion?.().then((v) => { if (v) setVersion(v) })
   }, [])
+
+  useEffect(() => {
+    if (!isTauri || section !== 'data') return
+    window.electronAPI?.storageGetInfo?.().then((info) => setStorageInfo(info)).catch(() => { /* ignore */ })
+  }, [isTauri, section, entries.length, tasks.length, projects.length])
+
+  const fmtBytes = (bytes: number) => {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB'
+    if (bytes < 1024 * 1024) return `${Math.max(0.1, bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  }
+
+  const doMigrateStorage = async (resetToDefault = false) => {
+    const api = window.electronAPI
+    if (!api?.storageMigrate || migratingStorage) return
+    let targetDir = ''
+    if (!resetToDefault) {
+      const picked = await api.pickFolder?.('选择 TimeRecoder 数据存储文件夹')
+      if (!picked) return
+      targetDir = picked
+    }
+    setMigratingStorage(true)
+    try {
+      await flushDiskDbSync()
+      const res = await api.storageMigrate(targetDir)
+      setStorageInfo(res.info)
+      showToast(
+        resetToDefault ? `数据已迁回默认位置` : `数据已自动迁移至 ${res.newDir}`,
+        { variant: 'success', durationMs: 6000 },
+      )
+    } catch (err) {
+      showToast(
+        `迁移失败：${err instanceof Error ? err.message : String(err)}`,
+        { variant: 'danger', durationMs: 7000 },
+      )
+    } finally {
+      setMigratingStorage(false)
+    }
+  }
 
   const suggestions = useMemo(() => {
     const handled = new Set(dismissedRuleKeys)
@@ -142,6 +184,7 @@ export default function SettingsPage() {
         return
       }
       await importBackup(parsed)
+      await flushDiskDbSync()
       await loadAll()
       showToast('数据已成功恢复', { variant: 'success' })
     } catch {
@@ -744,9 +787,88 @@ export default function SettingsPage() {
 
           {section === 'data' && (
             <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {isTauri && (
+                <>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div className="card-title">数据存储位置</div>
+                      {storageInfo && (
+                        <span
+                          className="chip"
+                          style={{
+                            fontSize: 11,
+                            padding: '2px 8px',
+                            color: storageInfo.isCustom ? 'var(--accent)' : 'var(--text-sub)',
+                          }}
+                        >
+                          {storageInfo.isCustom ? '自定义位置' : '默认位置'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="card-sub">
+                      包含数据库（timerecoder-db.json）、窗口状态与后台追踪日志；更改位置后会自动无损迁移，无需重启
+                    </div>
+                    <div
+                      className="mono"
+                      style={{
+                        marginTop: 12,
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        background: 'var(--inset)',
+                        border: '1px solid var(--border-soft)',
+                        fontSize: 12,
+                        color: 'var(--text-strong)',
+                        wordBreak: 'break-all',
+                        userSelect: 'text',
+                      }}
+                    >
+                      {storageInfo ? storageInfo.currentDir : '正在读取存储位置…'}
+                    </div>
+                    {storageInfo && (
+                      <div style={{ fontSize: 11.5, color: 'var(--text-faint)', marginTop: 6 }}>
+                        当前占用 {fmtBytes(storageInfo.totalSizeBytes)}（数据库 {fmtBytes(storageInfo.dbSizeBytes)}）
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+                      <button
+                        className="btn"
+                        disabled={migratingStorage}
+                        onClick={() => void doMigrateStorage(false)}
+                      >
+                        <FolderOpen size={14} />{migratingStorage ? '迁移中…' : '更改存储位置'}
+                      </button>
+                      <button
+                        className="btn ghost"
+                        onClick={() => {
+                          void window.electronAPI?.storageOpenDir?.().catch(() => {
+                            showToast('无法打开存储文件夹', { variant: 'warning' })
+                          })
+                        }}
+                      >
+                        打开文件夹
+                      </button>
+                      {storageInfo?.isCustom && (
+                        <button
+                          className="btn subtle"
+                          disabled={migratingStorage}
+                          onClick={() => void doMigrateStorage(true)}
+                        >
+                          <RotateCcw size={14} />恢复默认位置
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="focus-divider" />
+                </>
+              )}
+
               <div>
                 <div className="card-title">数据备份与导出</div>
-                <div className="card-sub">所有业务数据默认保存在本机 IndexedDB，兼容 v1 与 v2 JSON 备份</div>
+                <div className="card-sub">
+                  {isTauri
+                    ? '所有业务数据实时镜像保存至本机磁盘 JSON，兼容 v1 与 v2 备份导入导出'
+                    : '所有业务数据默认保存在本机 IndexedDB，兼容 v1 与 v2 JSON 备份'}
+                </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
                   <button className="btn" onClick={() => void doExportJson()}>
                     <Download size={14} />导出 JSON 备份
@@ -826,7 +948,7 @@ export default function SettingsPage() {
               </div>
               <div style={{ fontSize: 13.5, color: 'var(--text-sub)', lineHeight: 1.8 }}>
                 <div>专注、排程、任务、复盘一体闭环。</div>
-                <div>技术栈：Electron · React 18 · TypeScript · Zustand · Dexie · Recharts · Web Audio API</div>
+                <div>技术栈：{isTauri ? 'Tauri 2 (Rust + WebView2)' : 'Electron'} · React 18 · TypeScript · Zustand · Dexie · Recharts · Web Audio API</div>
                 <div style={{ color: 'var(--text-faint)', marginTop: 6 }}>
                   隐私声明：所有数据仅存储在本机，零云端上传、零外部追踪脚本、零第三方 API 依赖。
                 </div>

@@ -1709,12 +1709,10 @@ pub struct EngineHandle {
 }
 
 impl EngineHandle {
-    pub fn new(app: &AppHandle) -> Self {
+    pub fn new(initial_dir: PathBuf) -> Self {
         let now = now_ms();
-        let data_dir = app.path().app_data_dir().ok();
-        if let Some(d) = &data_dir {
-            let _ = fs::create_dir_all(d);
-        }
+        let _ = fs::create_dir_all(&initial_dir);
+        let data_dir = Some(initial_dir);
         let context: EngineContext = data_dir
             .as_ref()
             .and_then(|d| read_json(&d.join("engine-context.json")))
@@ -2287,6 +2285,20 @@ pub fn flush_for_power_event(app: &AppHandle) {
         emit_commits_if_main(app, vec![c]);
     }
     push_sync(app, false);
+}
+
+pub fn flush_for_migration(app: &AppHandle) {
+    let engine = app.state::<EngineHandle>();
+    let inner = engine.inner.lock().unwrap();
+    inner.persist_context();
+    inner.persist_runtime();
+    inner.persist_journal();
+}
+
+pub fn set_data_dir(app: &AppHandle, new_dir: PathBuf) {
+    let engine = app.state::<EngineHandle>();
+    let mut inner = engine.inner.lock().unwrap();
+    inner.data_dir = Some(new_dir);
 }
 
 pub fn prepare_shutdown(app: &AppHandle) {

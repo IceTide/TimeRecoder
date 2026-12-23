@@ -392,6 +392,22 @@ export type EngineEvent =
   | { type: 'auto-play-ambient' }
   | { type: 'stop-ambient-if-auto' }
 
+export interface StorageInfo {
+  currentDir: string
+  defaultDir: string
+  isCustom: boolean
+  dbSizeBytes: number
+  totalSizeBytes: number
+}
+
+export interface StorageMigrateResult {
+  oldDir: string
+  newDir: string
+  isCustom: boolean
+  migratedFiles: string[]
+  info: StorageInfo
+}
+
 declare global {
   interface Window {
     electronAPI?: {
@@ -419,7 +435,7 @@ declare global {
       onFloatingAction: (handler: (cmd: FloatingCommand) => void) => () => void
       syncWindowTheme: (theme: 'dark' | 'light') => void
       syncTrayState: (payload: TrayStatePayload) => void
-      pickFolder: () => Promise<string | null>
+      pickFolder: (title?: string) => Promise<string | null>
       writeDailyNote: (baseDir: string, fileName: string, content: string) => Promise<string>
       checkFolder: (folder: string) => Promise<{ ok: boolean; reason: string }>
       onAppAction: (handler: (action: string) => void) => () => void
@@ -453,6 +469,11 @@ declare global {
       onEngineState?: (handler: (snap: EngineSnapshot) => void) => () => void
       onEngineCommit?: (handler: (commits: EngineCommit[]) => void) => () => void
       onEngineEvent?: (handler: (event: EngineEvent) => void) => () => void
+      storageGetInfo?: () => Promise<StorageInfo>
+      storageReadDb?: () => Promise<unknown | null>
+      storageWriteDb?: (payload: unknown) => Promise<void>
+      storageMigrate?: (targetDir: string) => Promise<StorageMigrateResult>
+      storageOpenDir?: () => Promise<void>
     }
   }
 }

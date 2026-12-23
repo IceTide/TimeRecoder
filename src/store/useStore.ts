@@ -468,6 +468,10 @@ export const useStore = create<State>((set, get) => ({
   dismissedRuleKeys: [],
 
   loadAll: async () => {
+    const api = window.electronAPI
+    if (api?.isTauri) {
+      await repo.hydrateFromDiskDb()
+    }
     const [projects, tasks, entries, sessions, events, settingsRows] = await Promise.all([
       repo.getProjects(),
       repo.getTasks(),
@@ -480,7 +484,6 @@ export const useStore = create<State>((set, get) => ({
     applyThemeToDom(settings.theme, settings.accent, settings.glassIntensity)
 
     const rowMap = new Map(settingsRows.map((r) => [r.key, r.value]))
-    const api = window.electronAPI
 
     if (api?.isTauri && api.getEngineSnapshot) {
       savePersistedFocus(null)
@@ -1396,11 +1399,13 @@ export const useStore = create<State>((set, get) => ({
         taskId: taskIdx !== undefined ? taskIds[taskIdx] : undefined,
       })
     }
+    await repo.flushDiskDbSync()
     await get().loadAll()
   },
 
   resetAllData: async () => {
     await repo.clearAllData()
+    await repo.flushDiskDbSync()
     if (window.electronAPI?.isTauri) {
       ingestedSeqs.clear()
       lastIngestedEngineSeq = 0
@@ -1486,6 +1491,7 @@ export const useStore = create<State>((set, get) => ({
         if (changedTodayBase) {
           await api.syncEngineContext?.(buildEngineContextPayload(get()))
         }
+        await repo.flushDiskDbSync()
         await api.ackEngineCommits?.(maxSeq)
       }
     }

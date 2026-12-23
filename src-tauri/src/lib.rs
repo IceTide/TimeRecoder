@@ -1,6 +1,7 @@
 mod commands;
 mod engine;
 mod floating;
+mod storage;
 mod tray;
 mod win_monitor;
 mod window_state;
@@ -14,7 +15,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use window_state::{is_rect_visible_on_monitors, load_window_state};
+use window_state::{is_rect_visible_on_monitors, load_window_state_from_dir};
 
 pub fn theme_bg_color(theme: &str) -> Color {
     if theme == "light" {
@@ -178,9 +179,10 @@ pub fn run() {
         )
         .setup(|app| {
             let handle = app.handle().clone();
-            let saved = load_window_state(&handle);
-            app.manage(AppState::new(saved));
-            app.manage(EngineHandle::new(&handle));
+            let data_dir = storage::load_initial_data_dir(&handle);
+            let saved = load_window_state_from_dir(&data_dir);
+            app.manage(AppState::new(saved, data_dir.clone()));
+            app.manage(EngineHandle::new(data_dir));
             engine::seed_initial_caches(&handle);
 
             if let Some(win) = app.get_webview_window("main") {
@@ -241,6 +243,11 @@ pub fn run() {
             commands::engine_snooze_schedule,
             commands::engine_sync_ambient,
             commands::engine_reset_runtime,
+            commands::storage_get_info,
+            commands::storage_read_db,
+            commands::storage_write_db,
+            commands::storage_migrate,
+            commands::storage_open_dir,
         ])
         .build(tauri::generate_context!())
         .expect("error while building TimeRecoder");

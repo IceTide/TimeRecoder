@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { flushDiskDbSync } from '../db/database'
 import { buildEngineContextPayload, useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
@@ -361,7 +362,11 @@ export function useGlobalTimers() {
       unsubs.push(api.onAppAction(async (action) => {
         const ui = useUIStore.getState()
         if (action === 'prepare-quit') {
-          api.quitReady?.()
+          try {
+            await flushDiskDbSync()
+          } finally {
+            api.quitReady?.()
+          }
           return
         }
         if (action === 'goto-settings') {
@@ -379,6 +384,12 @@ export function useGlobalTimers() {
             // ignore
           }
         }
+      }))
+    }
+
+    if (api.onWindowVisibility) {
+      unsubs.push(api.onWindowVisibility((vis) => {
+        if (!vis) void flushDiskDbSync()
       }))
     }
 

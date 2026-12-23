@@ -10,6 +10,8 @@ import type {
   EngineStartFocusOptions,
   FloatingCommand,
   FloatingStatePayload,
+  StorageInfo,
+  StorageMigrateResult,
   SystemPowerEvent,
   TrayStatePayload,
 } from '../types'
@@ -98,7 +100,7 @@ export function initDesktopBridge(): void {
     syncTrayState: (payload: TrayStatePayload) => {
       void invoke('sync_tray_state', { payload })
     },
-    pickFolder: () => invoke<string | null>('pick_folder'),
+    pickFolder: (title?: string) => invoke<string | null>('pick_folder', { title: title ?? null }),
     writeDailyNote: (baseDir: string, fileName: string, content: string) =>
       invoke<string>('write_daily_note', { baseDir, fileName, content }),
     checkFolder: (folder: string) =>
@@ -149,5 +151,11 @@ export function initDesktopBridge(): void {
     onEngineState: (handler) => subscribe<EngineSnapshot>('engine-state', handler),
     onEngineCommit: (handler) => subscribe<EngineCommit[]>('engine-commit', handler),
     onEngineEvent: (handler) => subscribe<EngineEvent>('engine-event', handler),
+    storageGetInfo: () => invoke<StorageInfo>('storage_get_info'),
+    storageReadDb: () => invoke<unknown | null>('storage_read_db'),
+    storageWriteDb: (payload: unknown) => invoke<void>('storage_write_db', { payload }),
+    storageMigrate: (targetDir: string) =>
+      invoke<StorageMigrateResult>('storage_migrate', { targetDir }),
+    storageOpenDir: () => invoke<void>('storage_open_dir'),
   }
 }

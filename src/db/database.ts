@@ -42,12 +42,93 @@ class TimeRecoderDB extends Dexie {
 
 export const db = new TimeRecoderDB()
 
+// ---------- Tauri 2 可迁移磁盘持久化镜像 ----------
+let diskHydrated = false
+let diskSyncSuspended = false
+let diskSyncTimer = 0
+let diskSyncChain: Promise<void> = Promise.resolve()
+
+function hasTauriDiskStorage(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.electronAPI?.isTauri && window.electronAPI?.storageWriteDb)
+  )
+}
+
+export async function flushDiskDbSync(): Promise<void> {
+  if (!hasTauriDiskStorage() || diskSyncSuspended || !diskHydrated) return
+  if (diskSyncTimer) {
+    window.clearTimeout(diskSyncTimer)
+    diskSyncTimer = 0
+  }
+  const run = async () => {
+    const api = window.electronAPI
+    if (!api?.storageWriteDb || diskSyncSuspended || !diskHydrated) return
+    try {
+      const payload = await exportBackup()
+      await api.storageWriteDb(payload)
+    } catch {
+      // 写入失败时保留 IndexedDB 副本，下次操作继续重试
+    }
+  }
+  diskSyncChain = diskSyncChain.then(run, run)
+  await diskSyncChain
+}
+
+function scheduleDiskDbSync(): void {
+  if (!hasTauriDiskStorage() || diskSyncSuspended || !diskHydrated) return
+  if (diskSyncTimer) window.clearTimeout(diskSyncTimer)
+  diskSyncTimer = window.setTimeout(() => {
+    diskSyncTimer = 0
+    void flushDiskDbSync()
+  }, 60)
+}
+
+export async function hydrateFromDiskDb(): Promise<boolean> {
+  if (
+    typeof window === 'undefined' ||
+    !window.electronAPI?.isTauri ||
+    !window.electronAPI?.storageReadDb
+  ) {
+    return false
+  }
+  try {
+    const raw = await window.electronAPI.storageReadDb()
+    if (raw && validateBackup(raw)) {
+      diskSyncSuspended = true
+      try {
+        await importBackup(raw)
+      } finally {
+        diskSyncSuspended = false
+      }
+      diskHydrated = true
+      return true
+    }
+  } catch {
+    // 若磁盘文件异常则回退当前 IndexedDB 并尝试重新同步
+  }
+  diskHydrated = true
+  await flushDiskDbSync()
+  return false
+}
+
 // ---------- 项目 ----------
 export const getProjects = () => db.projects.toArray()
-export const addProject = (p: Project) => db.projects.add(p)
-export const putProject = (p: Project) => db.projects.put(p)
-export const updateProject = (id: number, changes: Partial<Project>) =>
-  db.projects.update(id, changes)
+export const addProject = async (p: Project) => {
+  const res = await db.projects.add(p)
+  scheduleDiskDbSync()
+  return res
+}
+export const putProject = async (p: Project) => {
+  const res = await db.projects.put(p)
+  scheduleDiskDbSync()
+  return res
+}
+export const updateProject = async (id: number, changes: Partial<Project>) => {
+  const res = await db.projects.update(id, changes)
+  scheduleDiskDbSync()
+  return res
+}
 export const deleteProject = async (id: number) => {
   await db.transaction('rw', [db.projects, db.tasks, db.timeEntries, db.events], async () => {
     await db.tasks.where('projectId').equals(id).modify({ projectId: undefined })
@@ -55,13 +136,26 @@ export const deleteProject = async (id: number) => {
     await db.events.where('projectId').equals(id).modify({ projectId: undefined })
     await db.projects.delete(id)
   })
+  scheduleDiskDbSync()
 }
 
 // ---------- 任务 ----------
 export const getTasks = () => db.tasks.toArray()
-export const addTask = (t: Task) => db.tasks.add(t)
-export const putTask = (t: Task) => db.tasks.put(t)
-export const updateTask = (id: number, changes: Partial<Task>) => db.tasks.update(id, changes)
+export const addTask = async (t: Task) => {
+  const res = await db.tasks.add(t)
+  scheduleDiskDbSync()
+  return res
+}
+export const putTask = async (t: Task) => {
+  const res = await db.tasks.put(t)
+  scheduleDiskDbSync()
+  return res
+}
+export const updateTask = async (id: number, changes: Partial<Task>) => {
+  const res = await db.tasks.update(id, changes)
+  scheduleDiskDbSync()
+  return res
+}
 export const deleteTask = async (id: number) => {
   await db.transaction('rw', [db.tasks, db.timeEntries, db.focusSessions, db.events], async () => {
     await db.timeEntries.where('taskId').equals(id).modify({ taskId: undefined })
@@ -69,31 +163,77 @@ export const deleteTask = async (id: number) => {
     await db.events.where('taskId').equals(id).modify({ taskId: undefined })
     await db.tasks.delete(id)
   })
+  scheduleDiskDbSync()
 }
 
 // ---------- 时间条目 ----------
 export const getEntries = () => db.timeEntries.toArray()
-export const addEntry = (e: TimeEntry) => db.timeEntries.add(e)
-export const putEntry = (e: TimeEntry) => db.timeEntries.put(e)
-export const updateEntry = (id: number, changes: Partial<TimeEntry>) =>
-  db.timeEntries.update(id, changes)
-export const deleteEntry = (id: number) => db.timeEntries.delete(id)
+export const addEntry = async (e: TimeEntry) => {
+  const res = await db.timeEntries.add(e)
+  scheduleDiskDbSync()
+  return res
+}
+export const putEntry = async (e: TimeEntry) => {
+  const res = await db.timeEntries.put(e)
+  scheduleDiskDbSync()
+  return res
+}
+export const updateEntry = async (id: number, changes: Partial<TimeEntry>) => {
+  const res = await db.timeEntries.update(id, changes)
+  scheduleDiskDbSync()
+  return res
+}
+export const deleteEntry = async (id: number) => {
+  const res = await db.timeEntries.delete(id)
+  scheduleDiskDbSync()
+  return res
+}
 
 // ---------- 专注会话 ----------
 export const getSessions = () => db.focusSessions.toArray()
-export const addSession = (s: FocusSession) => db.focusSessions.add(s)
-export const updateSession = (id: number, changes: Partial<FocusSession>) =>
-  db.focusSessions.update(id, changes)
-export const deleteSession = (id: number) => db.focusSessions.delete(id)
+export const addSession = async (s: FocusSession) => {
+  const res = await db.focusSessions.add(s)
+  scheduleDiskDbSync()
+  return res
+}
+export const updateSession = async (id: number, changes: Partial<FocusSession>) => {
+  const res = await db.focusSessions.update(id, changes)
+  scheduleDiskDbSync()
+  return res
+}
+export const deleteSession = async (id: number) => {
+  const res = await db.focusSessions.delete(id)
+  scheduleDiskDbSync()
+  return res
+}
 
 // ---------- 日程 ----------
 export const getEvents = () => db.events.toArray()
-export const addEvent = (e: CalendarEvent) => db.events.add(e)
-export const putEvent = (e: CalendarEvent) => db.events.put(e)
-export const addEvents = (events: CalendarEvent[]) => db.events.bulkAdd(events, { allKeys: true })
-export const updateEvent = (id: number, changes: Partial<CalendarEvent>) =>
-  db.events.update(id, changes)
-export const deleteEvent = (id: number) => db.events.delete(id)
+export const addEvent = async (e: CalendarEvent) => {
+  const res = await db.events.add(e)
+  scheduleDiskDbSync()
+  return res
+}
+export const putEvent = async (e: CalendarEvent) => {
+  const res = await db.events.put(e)
+  scheduleDiskDbSync()
+  return res
+}
+export const addEvents = async (events: CalendarEvent[]) => {
+  const res = await db.events.bulkAdd(events, { allKeys: true })
+  scheduleDiskDbSync()
+  return res
+}
+export const updateEvent = async (id: number, changes: Partial<CalendarEvent>) => {
+  const res = await db.events.update(id, changes)
+  scheduleDiskDbSync()
+  return res
+}
+export const deleteEvent = async (id: number) => {
+  const res = await db.events.delete(id)
+  scheduleDiskDbSync()
+  return res
+}
 
 // ---------- 设置 ----------
 export const getAllSettings = () => db.settings.toArray()
@@ -101,8 +241,11 @@ export const getSetting = async <T>(key: string, fallback: T): Promise<T> => {
   const row = await db.settings.get(key)
   return row ? (row.value as T) : fallback
 }
-export const setSetting = (key: string, value: unknown) =>
-  db.settings.put({ key, value })
+export const setSetting = async (key: string, value: unknown) => {
+  const res = await db.settings.put({ key, value })
+  scheduleDiskDbSync()
+  return res
+}
 
 export async function clearAllData(): Promise<void> {
   await db.transaction(
@@ -125,6 +268,7 @@ export async function clearAllData(): Promise<void> {
   } catch {
     // 忽略隐私模式下 localStorage 限制
   }
+  scheduleDiskDbSync()
 }
 
 // ---------- 备份 / 恢复（兼容 v1 与 v2） ----------
@@ -237,4 +381,5 @@ export async function importBackup(data: unknown): Promise<void> {
   } catch {
     // 忽略隐私模式限制
   }
+  scheduleDiskDbSync()
 }

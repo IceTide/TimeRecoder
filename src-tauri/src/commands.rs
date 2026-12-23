@@ -1,5 +1,6 @@
 use crate::engine::{self, EngineCommit, EngineContext, EngineSnapshot, FinishFocusResult, StartFocusOptions};
 use crate::floating::{self, FloatingRuntime, FLOATING_LABEL};
+use crate::storage::{self, StorageInfo, StorageMigrateResult};
 use crate::tray::{self, TrayStatePayload};
 use crate::win_monitor;
 use crate::window_state::{save_window_state, PersistedWindowState};
@@ -26,6 +27,7 @@ impl Drop for ResetBool {
 }
 
 pub struct AppState {
+    pub data_dir: Mutex<PathBuf>,
     pub window_state: Mutex<PersistedWindowState>,
     pub last_floating_state: Mutex<Value>,
     pub last_tray_state: Mutex<TrayStatePayload>,
@@ -44,7 +46,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(initial: PersistedWindowState) -> Self {
+    pub fn new(initial: PersistedWindowState, initial_data_dir: PathBuf) -> Self {
         let default_floating = json!({
             "active": false,
             "paused": false,
@@ -68,6 +70,7 @@ impl AppState {
             "ambientSceneLabel": "雨声"
         });
         Self {
+            data_dir: Mutex::new(initial_data_dir),
             window_state: Mutex::new(initial),
             last_floating_state: Mutex::new(default_floating),
             last_tray_state: Mutex::new(TrayStatePayload::default()),
@@ -600,11 +603,15 @@ pub fn sync_tray_state(app: AppHandle, state: State<AppState>, payload: TrayStat
 }
 
 #[tauri::command]
-pub async fn pick_folder(app: AppHandle) -> Option<String> {
+pub async fn pick_folder(app: AppHandle, title: Option<String>) -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let dialog_title = title
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "选择 Obsidian 日志文件夹".to_string());
     app.dialog()
         .file()
-        .set_title("选择 Obsidian 日志文件夹")
+        .set_title(dialog_title)
         .pick_folder(move |res| {
             let _ = tx.send(res.map(|p| p.to_string()));
         });
@@ -612,6 +619,40 @@ pub async fn pick_folder(app: AppHandle) -> Option<String> {
         .await
         .ok()
         .flatten()
+}
+
+#[tauri::command]
+pub fn storage_get_info(app: AppHandle) -> StorageInfo {
+    storage::get_storage_info(&app)
+}
+
+#[tauri::command]
+pub async fn storage_read_db(app: AppHandle) -> Result<Option<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || storage::read_db_json(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn storage_write_db(app: AppHandle, payload: Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || storage::write_db_json(&app, &payload))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn storage_migrate(
+    app: AppHandle,
+    target_dir: String,
+) -> Result<StorageMigrateResult, String> {
+    tauri::async_runtime::spawn_blocking(move || storage::migrate_storage_dir(&app, target_dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn storage_open_dir(app: AppHandle) -> Result<(), String> {
+    storage::open_storage_dir(&app)
 }
 
 fn is_valid_daily_filename(name: &str) -> bool {

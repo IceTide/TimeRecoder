@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
-use tauri::{AppHandle, Manager, Monitor};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Monitor};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,15 +34,13 @@ impl Default for PersistedWindowState {
 }
 
 pub fn state_path(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_data_dir().ok()?;
+    let dir = crate::storage::current_data_dir(app);
     let _ = fs::create_dir_all(&dir);
     Some(dir.join("window-state.json"))
 }
 
-pub fn load_window_state(app: &AppHandle) -> PersistedWindowState {
-    let Some(path) = state_path(app) else {
-        return PersistedWindowState::default();
-    };
+pub fn load_window_state_from_dir(dir: &Path) -> PersistedWindowState {
+    let path = dir.join("window-state.json");
     let Ok(raw) = fs::read_to_string(path) else {
         return PersistedWindowState::default();
     };
@@ -61,8 +59,8 @@ pub fn save_window_state(app: &AppHandle, state: &PersistedWindowState) {
     let Some(path) = state_path(app) else {
         return;
     };
-    if let Ok(json) = serde_json::to_string(state) {
-        let _ = fs::write(path, json);
+    if let Ok(bytes) = serde_json::to_vec(state) {
+        let _ = crate::storage::atomic_write_bytes(&path, &bytes);
     }
 }
 
