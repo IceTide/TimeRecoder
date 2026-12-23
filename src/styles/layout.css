@@ -60,6 +60,12 @@ html[data-resizing='1'] .timeline-card {
   transition: none !important;
 }
 
+html[data-resizing='1'] .card::before,
+html[data-resizing='1'] .card::after,
+html[data-resizing='1'] .spatial-bar::before {
+  display: none !important;
+}
+
 @keyframes wallpaper-breathe {
   from { transform: translate3d(0, 0, 0) scale(1); }
   to { transform: translate3d(-1.2%, -0.8%, 0) scale(1.03); }

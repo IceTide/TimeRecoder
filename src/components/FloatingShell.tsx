@@ -181,7 +181,7 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
     ? (hovered || menuOpen || dragging ? expandedStyle : 'minimal')
     : state.widgetStyle
   const isMinimal = effectiveStyle === 'minimal'
-  const useNativeDrag = standalone && !isMinimal
+  const useNativeDrag = standalone && !isMinimal && !window.electronAPI?.isTauri
   const isBreak = state.mode === 'break'
   const isFocusLive = state.active && !isBreak && !state.paused
   const isPaused = state.active && state.paused
@@ -226,9 +226,13 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
     if (!standalone) return
     const stackEl = stackRef.current
     if (!stackEl) return
+    const FIXED_OPEN_W = 276
     const syncWindowSize = () => {
       const r = stackEl.getBoundingClientRect()
-      const targetW = Math.max(72, Math.ceil(r.width) + 28)
+      const measuredW = Math.ceil(r.width) + 28
+      const targetW = isMinimal && !menuOpen && !upcoming
+        ? Math.max(72, measuredW)
+        : Math.max(FIXED_OPEN_W, measuredW)
       const targetH = Math.max(74, Math.ceil(r.height) + 30)
       if (lastWindowSizeRef.current.w === targetW && lastWindowSizeRef.current.h === targetH) return
       lastWindowSizeRef.current = { w: targetW, h: targetH }
@@ -287,7 +291,7 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
       const dy = e.screenY - d.startScreenY
       const cdx = e.clientX - d.startClientX
       const cdy = e.clientY - d.startClientY
-      if (!d.moved && (Math.hypot(dx, dy) > 3 || Math.hypot(cdx, cdy) > 3)) {
+      if (!d.moved && (Math.hypot(dx, dy) > 4 || Math.hypot(cdx, cdy) > 4)) {
         d.moved = true
         draggingRef.current = true
         setDragging(true)
@@ -323,6 +327,7 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
 
   const onPillPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
+    if ((e.target as HTMLElement).closest('button')) return
     e.preventDefault()
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
     dragRef.current = {

@@ -265,7 +265,7 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
             .unwrap_or(false);
         (ah, min)
     };
-    let w_logical = if auto_hide || style_minimal { 72.0 } else { 220.0 };
+    let w_logical = if auto_hide || style_minimal { 72.0 } else { 276.0 };
     let h_logical = 74.0;
 
     let saved = state.window_state.lock().unwrap().clone();
@@ -574,8 +574,18 @@ pub fn resize_floating(app: &AppHandle, width: f64, height: f64) -> String {
 
     // Release state.floating mutex before SetWindowPos to avoid synchronous WM_MOVE self-deadlock
     if let Some((next_x, next_y, next_w, next_h)) = move_resize {
-        let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
-        let _ = win.set_size(PhysicalSize::new(next_w as u32, next_h as u32));
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win_monitor::set_window_bounds_atomic(hwnd.0 as isize, next_x, next_y, next_w, next_h);
+        } else {
+            let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+            let _ = win.set_size(PhysicalSize::new(next_w as u32, next_h as u32));
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+            let _ = win.set_size(PhysicalSize::new(next_w as u32, next_h as u32));
+        }
     }
 
     let _ = LogicalPosition::<f64>::new(0.0, 0.0);
@@ -631,6 +641,11 @@ fn apply_drag_step(app: &AppHandle) {
         rt.ignore_moved_until = Some(Instant::now() + Duration::from_millis(90));
         (nx, ny, nw, nh)
     };
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win_monitor::set_window_bounds_atomic(hwnd.0 as isize, target.0, target.1, target.2, target.3);
+        return;
+    }
     let _ = win.set_position(PhysicalPosition::new(target.0, target.1));
     if let Ok(sz) = win.outer_size() {
         if sz.width as i32 != target.2 || sz.height as i32 != target.3 {

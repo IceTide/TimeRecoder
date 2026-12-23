@@ -84,6 +84,7 @@ pub fn configure_main_window(app: &AppHandle, win: &WebviewWindow, show: bool) {
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
+        win_monitor::install_smooth_resize_subclass(hwnd.0 as isize);
     }
 }
 

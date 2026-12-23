@@ -62,7 +62,7 @@ export default function AmbientCanvas() {
         isResizingRef.current = false
         delete document.documentElement.dataset.resizing
         onResizeSettledRef.current?.()
-      }, 150)
+      }, 180)
     }
     window.addEventListener('resize', onResize, { passive: true })
     return () => {

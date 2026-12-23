@@ -23,6 +23,7 @@ mod imp {
     use super::ActiveWindowInfo;
     use std::ffi::c_void;
     use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
     use tauri::{AppHandle, Emitter};
     use windows_sys::Win32::Foundation::{CloseHandle, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -34,14 +35,19 @@ mod imp {
         OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows_sys::Win32::UI::Shell::{
+        DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassLongPtrW, GetCursorPos,
-        GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowTextW,
-        GetWindowThreadProcessId, RegisterClassW, SetClassLongPtrW, SetWindowLongPtrW,
-        SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, GCL_STYLE, GWL_STYLE,
-        HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_POWERBROADCAST,
-        WM_WTSSESSION_CHANGE, WNDCLASSW, WS_CLIPCHILDREN, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW, GetClassLongPtrW,
+        GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowTextW,
+        GetWindowThreadProcessId, KillTimer, RegisterClassW, SetClassLongPtrW, SetTimer,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
+        GCL_STYLE, GWL_STYLE, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
+        SIZE_MAXIMIZED, SIZE_MINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_NCDESTROY,
+        WM_POWERBROADCAST, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_CLIPCHILDREN,
+        WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     };
 
     static POWER_APP: OnceLock<AppHandle> = OnceLock::new();
@@ -157,6 +163,221 @@ mod imp {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
             }
+            let wry_class: Vec<u16> = "WRY_WEBVIEW\0".encode_utf16().collect();
+            let wry_hwnd = FindWindowExW(
+                h,
+                std::ptr::null_mut(),
+                wry_class.as_ptr(),
+                std::ptr::null(),
+            );
+            if !wry_hwnd.is_null() {
+                let wry_cs = GetClassLongPtrW(wry_hwnd, GCL_STYLE);
+                let next_wry_cs = wry_cs & !strip;
+                if next_wry_cs != wry_cs {
+                    SetClassLongPtrW(wry_hwnd, GCL_STYLE, next_wry_cs as isize);
+                }
+            }
+        }
+    }
+
+    pub fn set_window_bounds_atomic(hwnd: isize, x: i32, y: i32, width: i32, height: i32) {
+        if hwnd == 0 || width <= 0 || height <= 0 {
+            return;
+        }
+        unsafe {
+            SetWindowPos(
+                hwnd as *mut c_void,
+                std::ptr::null_mut(),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    const RESIZE_SUBCLASS_ID: usize = 0x5452_5253;
+    const RESIZE_COALESCE_TIMER_ID: usize = 0x5452_5254;
+
+    struct SmoothResizeState {
+        last_wparam: usize,
+        last_forwarded_at: Option<Instant>,
+        cooldown: Duration,
+        pending: Option<(WPARAM, LPARAM)>,
+        timer_armed: bool,
+        forwarding: bool,
+    }
+
+    unsafe extern "system" fn smooth_resize_subclass_proc(
+        hwnd: *mut c_void,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _uid_subclass: usize,
+        dw_ref_data: usize,
+    ) -> LRESULT {
+        let st = dw_ref_data as *mut SmoothResizeState;
+        if st.is_null() {
+            return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
+        match msg {
+            WM_SIZE => {
+                if wparam == SIZE_MINIMIZED as usize {
+                    if (*st).timer_armed {
+                        KillTimer(hwnd, RESIZE_COALESCE_TIMER_ID);
+                        (*st).timer_armed = false;
+                    }
+                    (*st).pending = None;
+                    (*st).last_wparam = wparam;
+                    return DefSubclassProc(hwnd, msg, wparam, lparam);
+                }
+                if (*st).forwarding {
+                    (*st).pending = Some((wparam, lparam));
+                    if !(*st).timer_armed {
+                        SetTimer(hwnd, RESIZE_COALESCE_TIMER_ID, 32, None);
+                        (*st).timer_armed = true;
+                    }
+                    return 0;
+                }
+                let prev_wp = (*st).last_wparam;
+                (*st).last_wparam = wparam;
+                let is_state_change = wparam == SIZE_MAXIMIZED as usize
+                    || prev_wp == SIZE_MAXIMIZED as usize
+                    || prev_wp == SIZE_MINIMIZED as usize;
+                if is_state_change {
+                    if (*st).timer_armed {
+                        KillTimer(hwnd, RESIZE_COALESCE_TIMER_ID);
+                        (*st).timer_armed = false;
+                    }
+                    (*st).pending = None;
+                    (*st).forwarding = true;
+                    let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+                    (*st).forwarding = false;
+                    (*st).last_forwarded_at = Some(Instant::now());
+                    (*st).cooldown = Duration::from_millis(32);
+                    return res;
+                }
+                let elapsed = (*st).last_forwarded_at.map(|t| t.elapsed());
+                let ready = !(*st).timer_armed
+                    && elapsed.map(|e| e >= (*st).cooldown).unwrap_or(true);
+                if ready {
+                    (*st).forwarding = true;
+                    let t0 = Instant::now();
+                    let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+                    let dt = t0.elapsed();
+                    (*st).forwarding = false;
+                    let cd_ms = ((dt.as_millis() as u64) * 3 / 2).clamp(32, 120);
+                    (*st).cooldown = Duration::from_millis(cd_ms);
+                    (*st).last_forwarded_at = Some(Instant::now());
+                    if (*st).pending.is_some() && !(*st).timer_armed {
+                        SetTimer(hwnd, RESIZE_COALESCE_TIMER_ID, cd_ms as u32, None);
+                        (*st).timer_armed = true;
+                    }
+                    res
+                } else {
+                    (*st).pending = Some((wparam, lparam));
+                    if !(*st).timer_armed {
+                        let rem = elapsed
+                            .map(|e| (*st).cooldown.saturating_sub(e))
+                            .unwrap_or((*st).cooldown)
+                            .as_millis()
+                            .clamp(16, 120) as u32;
+                        SetTimer(hwnd, RESIZE_COALESCE_TIMER_ID, rem, None);
+                        (*st).timer_armed = true;
+                    }
+                    0
+                }
+            }
+            WM_TIMER if wparam == RESIZE_COALESCE_TIMER_ID => {
+                if (*st).forwarding {
+                    return 0;
+                }
+                KillTimer(hwnd, RESIZE_COALESCE_TIMER_ID);
+                (*st).timer_armed = false;
+                if let Some((wp, lp)) = (*st).pending.take() {
+                    (*st).forwarding = true;
+                    let t0 = Instant::now();
+                    let _ = DefSubclassProc(hwnd, WM_SIZE, wp, lp);
+                    let dt = t0.elapsed();
+                    (*st).forwarding = false;
+                    let cd_ms = ((dt.as_millis() as u64) * 3 / 2).clamp(32, 120);
+                    (*st).cooldown = Duration::from_millis(cd_ms);
+                    (*st).last_forwarded_at = Some(Instant::now());
+                    if (*st).pending.is_some() && !(*st).timer_armed {
+                        SetTimer(hwnd, RESIZE_COALESCE_TIMER_ID, cd_ms as u32, None);
+                        (*st).timer_armed = true;
+                    }
+                }
+                0
+            }
+            WM_ENTERSIZEMOVE => DefSubclassProc(hwnd, msg, wparam, lparam),
+            WM_EXITSIZEMOVE => {
+                if (*st).timer_armed {
+                    KillTimer(hwnd, RESIZE_COALESCE_TIMER_ID);
+                    (*st).timer_armed = false;
+                }
+                if !(*st).forwarding {
+                    if let Some((wp, lp)) = (*st).pending.take() {
+                        (*st).forwarding = true;
+                        let _ = DefSubclassProc(hwnd, WM_SIZE, wp, lp);
+                        (*st).forwarding = false;
+                        (*st).last_forwarded_at = Some(Instant::now());
+                    }
+                }
+                (*st).cooldown = Duration::from_millis(32);
+                DefSubclassProc(hwnd, msg, wparam, lparam)
+            }
+            WM_NCDESTROY => {
+                if (*st).timer_armed {
+                    KillTimer(hwnd, RESIZE_COALESCE_TIMER_ID);
+                }
+                RemoveWindowSubclass(
+                    hwnd,
+                    Some(smooth_resize_subclass_proc),
+                    RESIZE_SUBCLASS_ID,
+                );
+                let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+                drop(Box::from_raw(st));
+                res
+            }
+            _ => DefSubclassProc(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    pub fn install_smooth_resize_subclass(hwnd: isize) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let h = hwnd as *mut c_void;
+            let mut existing: usize = 0;
+            if GetWindowSubclass(
+                h,
+                Some(smooth_resize_subclass_proc),
+                RESIZE_SUBCLASS_ID,
+                &mut existing,
+            ) != 0
+            {
+                return;
+            }
+            let st = Box::into_raw(Box::new(SmoothResizeState {
+                last_wparam: 0,
+                last_forwarded_at: None,
+                cooldown: Duration::from_millis(32),
+                pending: None,
+                timer_armed: false,
+                forwarding: false,
+            }));
+            if SetWindowSubclass(
+                h,
+                Some(smooth_resize_subclass_proc),
+                RESIZE_SUBCLASS_ID,
+                st as usize,
+            ) == 0
+            {
+                drop(Box::from_raw(st));
+            }
         }
     }
 
@@ -259,10 +480,15 @@ mod imp {
 
     pub fn enable_flicker_free_resize(_hwnd: isize) {}
 
+    pub fn set_window_bounds_atomic(_hwnd: isize, _x: i32, _y: i32, _width: i32, _height: i32) {}
+
+    pub fn install_smooth_resize_subclass(_hwnd: isize) {}
+
     pub fn spawn_power_listener(_app: AppHandle) {}
 }
 
 pub use imp::{
-    enable_flicker_free_resize, get_active_window_info, get_cursor_pos, show_window_no_activate,
+    enable_flicker_free_resize, get_active_window_info, get_cursor_pos,
+    install_smooth_resize_subclass, set_window_bounds_atomic, show_window_no_activate,
     spawn_power_listener,
 };
