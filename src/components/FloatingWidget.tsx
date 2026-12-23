@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { buildFloatingPayload } from '../hooks/useGlobalTimers'
-import { ambientEngine } from '../domain/ambientSound'
+import { useMediaControl } from '../hooks/useMediaControl'
 import { showToast } from '../store/useToastStore'
 import { RizeFloatingShell, StandaloneFloatingWidget } from './FloatingShell'
 import type { FloatingCommand } from '../types'
@@ -34,19 +34,17 @@ export default function FloatingWidget({ standalone = false }: { standalone?: bo
   const setOpen = useUIStore((s) => s.setFloatingPreviewOpen)
   const navigate = useUIStore((s) => s.navigate)
 
-  const [ambientOn, setAmbientOn] = useState(() => ambientEngine.isPlaying())
+  const { media, control: mediaControl } = useMediaControl()
   const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
     x: Math.max(16, window.innerWidth - 18),
     y: 16,
   }))
 
-  useEffect(() => ambientEngine.subscribe((playing) => setAmbientOn(playing)), [])
-
   if (standalone) return <StandaloneFloatingWidget />
   if (!open) return null
 
   void tasks; void projects; void events; void entries; void sessions; void focus; void breakTimer
-  const payload = buildFloatingPayload(useStore.getState(), Date.now(), ambientOn)
+  const payload = buildFloatingPayload(useStore.getState(), Date.now())
 
   const handleCmd = (cmd: FloatingCommand) => {
     if (cmd.type === 'start') {
@@ -78,14 +76,9 @@ export default function FloatingWidget({ standalone = false }: { standalone?: bo
     else if (cmd.type === 'close-floating') setOpen(false)
     else if (cmd.type === 'set-style') void updateSettings({ floatingWidgetStyle: cmd.style })
     else if (cmd.type === 'set-auto-hide') void updateSettings({ floatingAutoHide: cmd.enabled })
-    else if (cmd.type === 'toggle-ambient') {
-      try {
-        const on = ambientEngine.toggle()
-        showToast(on ? '已开启声景' : '声景已暂停')
-      } catch {
-        showToast('当前环境不支持音频播放', { variant: 'warning' })
-      }
-    }
+    else if (cmd.type === 'media-toggle') void mediaControl('toggle')
+    else if (cmd.type === 'media-prev') void mediaControl('previous')
+    else if (cmd.type === 'media-next') void mediaControl('next')
   }
 
   return (
@@ -95,6 +88,7 @@ export default function FloatingWidget({ standalone = false }: { standalone?: bo
     >
       <RizeFloatingShell
         state={payload}
+        media={media}
         standalone={false}
         onCmd={handleCmd}
         inAppPos={pos}

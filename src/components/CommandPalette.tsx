@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart3, CalendarDays, Download, Focus, FolderKanban, Keyboard,
-  ListTodo, Moon, Pause, PictureInPicture2, Play, Plus, Radio, Search,
-  Settings2, Square, Sun, Timer,
+  ListTodo, Moon, Music2, Pause, PictureInPicture2, Play, Plus, Search,
+  Settings2, SkipBack, SkipForward, Square, Sun, Timer,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
-import { ambientEngine } from '../domain/ambientSound'
+import { useMediaControl } from '../hooks/useMediaControl'
 import { matchProjectByName, parseTaskInput } from '../domain/taskInput'
 import { exportBackup } from '../db/database'
 import { downloadBlob } from '../domain/reportExport'
@@ -28,6 +28,7 @@ export default function CommandPalette() {
   const toggleFloating = useUIStore((s) => s.toggleFloating)
   const setShortcutsOpen = useUIStore((s) => s.setShortcutsOpen)
   const openProjectModal = useUIStore((s) => s.openProjectModal)
+  const { media, control: mediaControl } = useMediaControl()
 
   const tasks = useStore((s) => s.tasks)
   const projects = useStore((s) => s.projects)
@@ -154,13 +155,36 @@ export default function CommandPalette() {
       { id: 'act-new-proj', group: '操作', label: '新建项目', icon: Plus, run: () => openProjectModal('new') },
       { id: 'act-mini', group: '操作', label: '打开 / 关闭独立玻璃悬浮窗', meta: 'Ctrl Shift M', icon: PictureInPicture2, run: () => void toggleFloating() },
       {
-        id: 'act-ambient',
-        group: '操作',
-        label: ambientEngine.isPlaying() ? '暂停环境白噪音' : '播放环境白噪音',
-        icon: Radio,
-        run: () => {
-          const on = ambientEngine.toggle()
-          showToast(on ? '环境音已开启' : '环境音已暂停')
+        id: 'act-media-toggle',
+        group: '系统媒体',
+        label: media.playing ? '暂停系统音乐' : '播放系统音乐',
+        meta: media.hasSession ? (media.title || media.sourceAppName) : (media.supported ? '未检测到媒体' : '仅桌面端'),
+        icon: media.playing ? Pause : Music2,
+        run: async () => {
+          const ok = await mediaControl('toggle')
+          if (!ok) showToast('当前没有可控制的系统媒体', { variant: 'warning' })
+        },
+      },
+      {
+        id: 'act-media-next',
+        group: '系统媒体',
+        label: '下一首（系统媒体）',
+        meta: media.hasSession ? media.sourceAppName : undefined,
+        icon: SkipForward,
+        run: async () => {
+          const ok = await mediaControl('next')
+          if (!ok) showToast('当前无法切换下一首', { variant: 'warning' })
+        },
+      },
+      {
+        id: 'act-media-prev',
+        group: '系统媒体',
+        label: '上一首（系统媒体）',
+        meta: media.hasSession ? media.sourceAppName : undefined,
+        icon: SkipBack,
+        run: async () => {
+          const ok = await mediaControl('previous')
+          if (!ok) showToast('当前无法切换上一首', { variant: 'warning' })
         },
       },
       {

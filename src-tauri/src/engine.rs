@@ -196,9 +196,6 @@ fn default_session_id() -> i64 {
 fn default_next_seq() -> u64 {
     1
 }
-fn default_scene_label() -> String {
-    "雨声".to_string()
-}
 fn default_mode_countdown() -> String {
     "countdown".to_string()
 }
@@ -598,6 +595,7 @@ pub enum EngineCommit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         complete_task_id: Option<i64>,
         play_chime: bool,
+        #[serde(default)]
         stop_ambient: bool,
     },
     #[serde(rename_all = "camelCase")]
@@ -1010,8 +1008,6 @@ struct EngineInner {
     handled_schedule_keys: HashSet<String>,
     snoozed_schedule_map: HashMap<String, i64>,
     last_guard_alert: Option<(String, i64)>,
-    ambient_playing: bool,
-    ambient_scene_label: String,
     last_tray_key: String,
     last_tray_tooltip: String,
     last_tray_active: bool,
@@ -1253,8 +1249,6 @@ impl EngineInner {
             "presets": presets,
             "widgetStyle": self.context.settings.floating_widget_style,
             "autoHideOnHover": self.context.settings.floating_auto_hide,
-            "ambientOn": self.ambient_playing,
-            "ambientSceneLabel": self.ambient_scene_label,
         });
         if let Some(map) = obj.as_object_mut() {
             if let Some(pn) = project_name {
@@ -1565,7 +1559,7 @@ impl EngineInner {
         let floating_payload = self.build_floating_payload(now, &tray);
         let float_emit = if floating_open {
             let fk = format!(
-                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                 tray_key,
                 floating_payload["theme"].as_str().unwrap_or(""),
                 floating_payload["accent"].as_str().unwrap_or(""),
@@ -1576,8 +1570,6 @@ impl EngineInner {
                 floating_payload["upcomingEvent"],
                 floating_payload["widgetStyle"].as_str().unwrap_or(""),
                 floating_payload["autoHideOnHover"].as_bool().unwrap_or(false),
-                floating_payload["ambientOn"].as_bool().unwrap_or(false),
-                floating_payload["ambientSceneLabel"].as_str().unwrap_or(""),
                 floating_payload["presets"],
             );
             if fk != self.last_float_key {
@@ -1764,8 +1756,6 @@ impl EngineHandle {
                 handled_schedule_keys: HashSet::new(),
                 snoozed_schedule_map: HashMap::new(),
                 last_guard_alert: None,
-                ambient_playing: false,
-                ambient_scene_label: default_scene_label(),
                 last_tray_key: String::new(),
                 last_tray_tooltip: String::new(),
                 last_tray_active: false,
@@ -1917,7 +1907,7 @@ pub fn start_focus(app: &AppHandle, opts: StartFocusOptions) -> EngineSnapshot {
             floating::toggle_floating_spawn(app, Some(true), true);
         }
         if play_ambient {
-            emit_event_if_main(app, json!({ "type": "auto-play-ambient" }));
+            crate::media_control::auto_play_for_focus(app);
         }
     }
     push_sync(app, main_exists);
@@ -2066,7 +2056,17 @@ pub fn finish_focus(app: &AppHandle, status: &str) -> FinishFocusResult {
     engine.wake.notify_all();
     let booked_sec = finished.as_ref().map(|(b, _, _, _)| *b);
     if let Some((_, commit, is_completed, planned_min)) = finished {
+        let should_pause_media = matches!(
+            commit,
+            EngineCommit::FocusFinish {
+                stop_ambient: true,
+                ..
+            }
+        );
         emit_commits_if_main(app, vec![commit]);
+        if should_pause_media {
+            crate::media_control::auto_pause_if_started_by_focus(app);
+        }
         if is_completed {
             send_notification(
                 app,
@@ -2105,7 +2105,7 @@ pub fn cancel_focus(app: &AppHandle) -> EngineSnapshot {
     };
     engine.wake.notify_all();
     if had_focus && stop_ambient {
-        emit_event_if_main(app, json!({ "type": "stop-ambient-if-auto" }));
+        crate::media_control::auto_pause_if_started_by_focus(app);
     }
     push_sync(app, true);
     snap
@@ -2193,18 +2193,6 @@ pub fn snooze_schedule(app: &AppHandle, key: String, minutes: i64) {
         }
     }
     push_sync(app, true);
-}
-
-pub fn set_ambient_state(app: &AppHandle, playing: bool, scene_label: String) {
-    let engine = app.state::<EngineHandle>();
-    {
-        let mut inner = engine.inner.lock().unwrap();
-        inner.ambient_playing = playing;
-        if !scene_label.trim().is_empty() {
-            inner.ambient_scene_label = truncate_chars(scene_label.trim(), 20);
-        }
-    }
-    push_sync(app, false);
 }
 
 pub fn set_floating_style(app: &AppHandle, style: String) {
@@ -2461,7 +2449,17 @@ fn step_engine(app: &AppHandle) -> Duration {
 
     // Emit timer completion side-effects outside lock
     if let Some((_, commit, is_completed, planned_min)) = focus_done {
+        let should_pause_media = matches!(
+            commit,
+            EngineCommit::FocusFinish {
+                stop_ambient: true,
+                ..
+            }
+        );
         emit_commits_if_main(app, vec![commit]);
+        if should_pause_media {
+            crate::media_control::auto_pause_if_started_by_focus(app);
+        }
         if is_completed {
             send_notification(
                 app,
@@ -2769,7 +2767,7 @@ fn step_engine(app: &AppHandle) -> Duration {
             floating::toggle_floating_spawn(app, Some(true), true);
         }
         if play_ambient {
-            emit_event_if_main(app, json!({ "type": "auto-play-ambient" }));
+            crate::media_control::auto_play_for_focus(app);
         }
         send_notification(
             app,

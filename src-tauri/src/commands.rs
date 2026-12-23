@@ -1,5 +1,6 @@
 use crate::engine::{self, EngineCommit, EngineContext, EngineSnapshot, FinishFocusResult, StartFocusOptions};
 use crate::floating::{self, FloatingRuntime, FLOATING_LABEL};
+use crate::media_control::{self, MediaStatePayload};
 use crate::storage::{self, StorageInfo, StorageMigrateResult};
 use crate::tray::{self, TrayStatePayload};
 use crate::win_monitor;
@@ -37,7 +38,6 @@ pub struct AppState {
     pub saved_normal_bounds: Mutex<Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>>,
     pub is_quitting: Arc<AtomicBool>,
     pub quit_confirmed: Arc<AtomicBool>,
-    pub ambient_playing: Arc<AtomicBool>,
     pub main_hide_gen: Arc<AtomicU64>,
     pub creating_main: Arc<AtomicBool>,
     pub creating_floating: Arc<AtomicBool>,
@@ -67,9 +67,7 @@ impl AppState {
             "upcomingEvent": null,
             "presets": [25, 50, 90],
             "widgetStyle": "timer",
-            "autoHideOnHover": false,
-            "ambientOn": false,
-            "ambientSceneLabel": "雨声"
+            "autoHideOnHover": false
         });
         Self {
             data_dir: Mutex::new(initial_data_dir),
@@ -82,7 +80,6 @@ impl AppState {
             saved_normal_bounds: Mutex::new(None),
             is_quitting: Arc::new(AtomicBool::new(false)),
             quit_confirmed: Arc::new(AtomicBool::new(false)),
-            ambient_playing: Arc::new(AtomicBool::new(false)),
             main_hide_gen: Arc::new(AtomicU64::new(0)),
             creating_main: Arc::new(AtomicBool::new(false)),
             creating_floating: Arc::new(AtomicBool::new(false)),
@@ -109,10 +106,6 @@ pub fn hide_or_destroy_main(app: &AppHandle) {
     let _ = win.hide();
     let _ = app.emit_to("main", "window-visibility", false);
 
-    if state.ambient_playing.load(Ordering::Relaxed) {
-        return;
-    }
-
     let gen = state.main_hide_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let app_bg = app.clone();
     std::thread::spawn(move || {
@@ -123,8 +116,7 @@ pub fn hide_or_destroy_main(app: &AppHandle) {
             if st.main_hide_gen.load(Ordering::SeqCst) != gen {
                 return;
             }
-            if st.ambient_playing.load(Ordering::Relaxed) || st.is_quitting.load(Ordering::Relaxed)
-            {
+            if st.is_quitting.load(Ordering::Relaxed) {
                 return;
             }
             if let Some(w) = app_mt.get_webview_window("main") {
@@ -148,6 +140,7 @@ pub fn show_main_window_with_action(app: &AppHandle, action: Option<&str>) {
             win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
         }
         let _ = app.emit_to("main", "window-visibility", true);
+        media_control::wake(app);
         if let Some(act) = action {
             let _ = app.emit_to("main", "app-action", act);
         }
@@ -158,6 +151,7 @@ pub fn show_main_window_with_action(app: &AppHandle, action: Option<&str>) {
         let app_bg = app.clone();
         std::thread::spawn(move || {
             let _ = crate::create_main_window(&app_bg, true);
+            media_control::wake(&app_bg);
         });
     }
 }
@@ -518,18 +512,14 @@ pub async fn send_floating_command(app: AppHandle, cmd: Value) {
                     .unwrap_or(false);
                 engine::set_floating_auto_hide(&app, enabled);
             }
-            "toggle-ambient" => {
-                if app.get_webview_window("main").is_some() {
-                    let _ = app.emit_to("main", "floating-action", cmd);
-                } else {
-                    let state = app.state::<AppState>();
-                    state.main_hide_gen.fetch_add(1, Ordering::SeqCst);
-                    *state.pending_app_action.lock().unwrap() = Some("toggle-ambient".to_string());
-                    let app_bg = app.clone();
-                    std::thread::spawn(move || {
-                        let _ = crate::create_main_window(&app_bg, false);
-                    });
-                }
+            "media-toggle" => {
+                media_control::dispatch_action(&app, "toggle", None);
+            }
+            "media-prev" => {
+                media_control::dispatch_action(&app, "previous", None);
+            }
+            "media-next" => {
+                media_control::dispatch_action(&app, "next", None);
             }
             _ => {
                 let _ = app.emit_to("main", "floating-action", cmd);
@@ -866,17 +856,21 @@ pub fn engine_snooze_schedule(app: AppHandle, key: String, minutes: i64) {
 }
 
 #[tauri::command]
-pub async fn engine_sync_ambient(app: AppHandle, playing: bool, scene_label: String) {
-    let state = app.state::<AppState>();
-    state.ambient_playing.store(playing, Ordering::Relaxed);
-    engine::set_ambient_state(&app, playing, scene_label);
-    if !playing {
-        if let Some(win) = app.get_webview_window("main") {
-            if !win.is_visible().unwrap_or(true) {
-                hide_or_destroy_main(&app);
-            }
-        }
-    }
+pub fn media_get_state(app: AppHandle) -> MediaStatePayload {
+    media_control::get_state(&app)
+}
+
+#[tauri::command]
+pub async fn media_control_action(
+    app: AppHandle,
+    action: String,
+    app_id: Option<String>,
+) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        media_control::dispatch_action(&app, &action, app_id)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 #[tauri::command]

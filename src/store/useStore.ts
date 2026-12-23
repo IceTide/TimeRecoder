@@ -17,7 +17,7 @@ import {
   THEME_STORAGE_KEY,
 } from '../domain/storageKeys'
 import { applyGlassOpacityToDom, clampGlassOpacity, DEFAULT_GLASS_OPACITY } from '../domain/glass'
-import { AMBIENT_SCENES, ambientEngine, playCompletionChime } from '../domain/ambientSound'
+import { playCompletionChime } from '../domain/chime'
 import { buildDemoDataset } from '../domain/demoData'
 import { useUIStore } from './useUIStore'
 import type {
@@ -526,15 +526,6 @@ export const useStore = create<State>((set, get) => ({
         await api.syncEngineContext?.(buildEngineContextPayload(get()))
         if (snap.pendingAction === 'goto-settings') {
           useUIStore.getState().navigate({ type: 'settings' })
-        } else if (snap.pendingAction === 'toggle-ambient') {
-          try {
-            const on = ambientEngine.toggle()
-            const sceneId = ambientEngine.getLastScene()
-            const label = AMBIENT_SCENES.find((sc) => sc.id === sceneId)?.label ?? '雨声'
-            await api.engineSyncAmbient?.(on, label)
-          } catch {
-            await api.engineSyncAmbient?.(false, '雨声')
-          }
         }
       } catch {
         // ignore transient IPC error during load
@@ -825,14 +816,6 @@ export const useStore = create<State>((set, get) => ({
         completedBanner: null,
         sessions: [...s.sessions, { ...newSession, id }],
       }))
-
-      if (get().settings.autoPlayAmbientOnFocus && !ambientEngine.isPlaying()) {
-        try {
-          ambientEngine.play(ambientEngine.getLastScene(), ambientEngine.getVolume())
-        } catch {
-          // 浏览器策略限制自动播放时静默忽略
-        }
-      }
     } finally {
       starting = false
     }
@@ -1010,10 +993,6 @@ export const useStore = create<State>((set, get) => ({
         await get().completeTask(task.id)
       }
 
-      if (get().settings.autoPlayAmbientOnFocus && ambientEngine.isPlaying()) {
-        ambientEngine.stop()
-      }
-
       if (isCompleted && get().settings.playCompletionSound) {
         playCompletionChime('focus')
       }
@@ -1065,9 +1044,6 @@ export const useStore = create<State>((set, get) => ({
       sessions: s.sessions.filter((ss) => ss.id !== f.sessionId),
     }))
     await repo.deleteSession(f.sessionId)
-    if (get().settings.autoPlayAmbientOnFocus && ambientEngine.isPlaying()) {
-      ambientEngine.stop()
-    }
   },
 
   tickFocus: () => {
@@ -1470,9 +1446,6 @@ export const useStore = create<State>((set, get) => ({
 
           if (commit.completeTaskId !== undefined) {
             await get().completeTask(commit.completeTaskId)
-          }
-          if (!silent && commit.stopAmbient && ambientEngine.isPlaying()) {
-            ambientEngine.stop()
           }
           if (!silent && commit.playChime) {
             playCompletionChime('focus')

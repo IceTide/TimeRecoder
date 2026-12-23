@@ -10,6 +10,8 @@ import type {
   EngineStartFocusOptions,
   FloatingCommand,
   FloatingStatePayload,
+  MediaControlAction,
+  MediaStatePayload,
   StorageInfo,
   StorageMigrateResult,
   SystemPowerEvent,
@@ -147,8 +149,10 @@ export function initDesktopBridge(): void {
     engineDismissBanner: () => invoke<EngineSnapshot>('engine_dismiss_banner'),
     engineSnoozeSchedule: (key: string, minutes: number) =>
       invoke<void>('engine_snooze_schedule', { key, minutes }),
-    engineSyncAmbient: (playing: boolean, sceneLabel: string) =>
-      invoke<void>('engine_sync_ambient', { playing, sceneLabel }),
+    mediaGetState: () => invoke<MediaStatePayload>('media_get_state'),
+    mediaControl: (action: MediaControlAction, appId?: string) =>
+      invoke<boolean>('media_control_action', { action, appId: appId ?? null }),
+    onMediaState: (handler) => subscribe<MediaStatePayload>('media-state', handler),
     engineResetRuntime: () => invoke<void>('engine_reset_runtime'),
     onEngineState: (handler) => subscribe<EngineSnapshot>('engine-state', handler),
     onEngineCommit: (handler) => subscribe<EngineCommit[]>('engine-commit', handler),

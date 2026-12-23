@@ -437,6 +437,7 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
     let tray_state = state.last_tray_state.lock().unwrap().clone();
     crate::tray::refresh_tray_menu(app, &tray_state, true);
     sync_hover_watcher(app, false);
+    crate::media_control::wake(app);
     Ok(())
 }
 

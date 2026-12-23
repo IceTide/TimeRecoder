@@ -177,9 +177,43 @@ export interface FloatingStatePayload {
   presets: number[]
   widgetStyle: FloatingWidgetStyle
   autoHideOnHover: boolean
-  ambientOn: boolean
-  ambientSceneLabel: string
 }
+
+export interface MediaSessionOption {
+  id: string
+  appName: string
+  title: string
+  playing: boolean
+}
+
+export interface MediaStatePayload {
+  supported: boolean
+  hasSession: boolean
+  playing: boolean
+  status: 'playing' | 'paused' | 'stopped' | 'idle'
+  title: string
+  artist: string
+  album: string
+  sourceAppId: string
+  sourceAppName: string
+  thumbnail: string | null
+  positionSec: number
+  durationSec: number
+  sampledAtMs: number
+  canPlayPause: boolean
+  canNext: boolean
+  canPrevious: boolean
+  sessions: MediaSessionOption[]
+}
+
+export type MediaControlAction =
+  | 'toggle'
+  | 'play'
+  | 'pause'
+  | 'next'
+  | 'previous'
+  | 'select-session'
+  | 'refresh'
 
 export type FloatingCommand =
   | { type: 'start'; plannedMin?: number; taskId?: number; projectId?: number; label?: string }
@@ -193,7 +227,9 @@ export type FloatingCommand =
   | { type: 'close-floating' }
   | { type: 'set-style'; style: FloatingWidgetStyle }
   | { type: 'set-auto-hide'; enabled: boolean }
-  | { type: 'toggle-ambient' }
+  | { type: 'media-toggle' }
+  | { type: 'media-prev' }
+  | { type: 'media-next' }
 
 export interface AppSettings {
   theme: ThemeMode
@@ -392,8 +428,6 @@ export type EngineEvent =
   | { type: 'focus-guard-hit'; keyword: string }
   | { type: 'schedule-auto-started'; title: string; plannedMin: number }
   | { type: 'schedule-due'; prompt: EngineDueEventPrompt; canAct: boolean }
-  | { type: 'auto-play-ambient' }
-  | { type: 'stop-ambient-if-auto' }
 
 export interface StorageInfo {
   currentDir: string
@@ -468,7 +502,9 @@ declare global {
       engineSkipBreak?: () => Promise<EngineSnapshot>
       engineDismissBanner?: () => Promise<EngineSnapshot>
       engineSnoozeSchedule?: (key: string, minutes: number) => Promise<void>
-      engineSyncAmbient?: (playing: boolean, sceneLabel: string) => Promise<void>
+      mediaGetState?: () => Promise<MediaStatePayload>
+      mediaControl?: (action: MediaControlAction, appId?: string) => Promise<boolean>
+      onMediaState?: (handler: (state: MediaStatePayload) => void) => () => void
       engineResetRuntime?: () => Promise<void>
       onEngineState?: (handler: (snap: EngineSnapshot) => void) => () => void
       onEngineCommit?: (handler: (commits: EngineCommit[]) => void) => () => void

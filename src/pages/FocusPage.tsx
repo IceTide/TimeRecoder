@@ -10,7 +10,7 @@ import { showToast } from '../store/useToastStore'
 import { useTodayStart } from '../hooks/useTodayStart'
 import { snoozeScheduleEvent } from '../hooks/useGlobalTimers'
 import GroupedSelect from '../components/GroupedSelect'
-import SoundscapeCard from '../components/SoundscapeCard'
+import MediaControlCard from '../components/MediaControlCard'
 import FocusDial from '../components/FocusDial'
 import { MiniRing, SplitDuration, StreakDots } from '../components/DataVisuals'
 import { buildTaskOptionGroups, FREE_FOCUS_VALUE } from '../domain/taskGroups'
@@ -841,7 +841,7 @@ export default function FocusPage() {
             </section>
 
             <div className="card bento-sound-card">
-              <SoundscapeCard embedded />
+              <MediaControlCard embedded />
             </div>
           </div>
         </div>

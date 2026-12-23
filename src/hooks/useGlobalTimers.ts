@@ -4,7 +4,7 @@ import { buildEngineContextPayload, useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import { fmtClock } from '../domain/time'
-import { AMBIENT_SCENES, ambientEngine, playCompletionChime } from '../domain/ambientSound'
+import { playCompletionChime } from '../domain/chime'
 import { computeAutoPollIntervalSec } from '../domain/focusApps'
 import {
   calcEventFocusMinutes, eventTriggerKey, findDueScheduleEvent, shouldAutoStartSchedule,
@@ -44,7 +44,6 @@ const EVENT_DOT_COLOR: Record<EventType, string> = {
 export function buildFloatingPayload(
   cur: ReturnType<typeof useStore.getState>,
   lastBreakReminderAt: number,
-  ambientOn = ambientEngine.isPlaying(),
 ): FloatingStatePayload {
   const now = Date.now()
   const dayStart = new Date(now)
@@ -90,9 +89,6 @@ export function buildFloatingPayload(
       }
     : null
 
-  const sceneId = ambientEngine.getLastScene()
-  const ambientSceneLabel = AMBIENT_SCENES.find((s) => s.id === sceneId)?.label ?? '雨声'
-
   const base = {
     theme: cur.settings.theme,
     accent: cur.settings.accent,
@@ -107,8 +103,6 @@ export function buildFloatingPayload(
     presets: presets.length ? presets : [25, 50, 90],
     widgetStyle: cur.settings.floatingWidgetStyle,
     autoHideOnHover: cur.settings.floatingAutoHide,
-    ambientOn,
-    ambientSceneLabel,
   }
 
   if (cur.focus) {
@@ -236,7 +230,7 @@ export function useGlobalTimers() {
     }
     if (!needFloating) return
     const payload = trayPayload as FloatingStatePayload
-    const floatKey = `${trayKey}|${payload.theme}|${payload.accent}|${payload.glassOpacity ?? 60}|${payload.todayFocusSec}|${payload.todayGoalPct}|${payload.overdueBreak}|${payload.upcomingEvent?.id ?? ''}:${payload.upcomingEvent?.type ?? ''}:${payload.upcomingEvent?.plannedMin ?? ''}:${payload.upcomingEvent?.minsUntil ?? ''}:${payload.upcomingEvent?.isLive ?? ''}|${payload.widgetStyle}|${payload.autoHideOnHover}|${payload.ambientOn}|${payload.ambientSceneLabel}|${payload.presets.join(',')}`
+    const floatKey = `${trayKey}|${payload.theme}|${payload.accent}|${payload.glassOpacity ?? 60}|${payload.todayFocusSec}|${payload.todayGoalPct}|${payload.overdueBreak}|${payload.upcomingEvent?.id ?? ''}:${payload.upcomingEvent?.type ?? ''}:${payload.upcomingEvent?.plannedMin ?? ''}:${payload.upcomingEvent?.minsUntil ?? ''}:${payload.upcomingEvent?.isLive ?? ''}|${payload.widgetStyle}|${payload.autoHideOnHover}|${payload.presets.join(',')}`
     if (floatKey !== lastFloatKeyRef.current) {
       lastFloatKeyRef.current = floatKey
       api.syncFloatingState?.(payload)
@@ -324,37 +318,6 @@ export function useGlobalTimers() {
           } else {
             showToast(`日程提醒：「${prompt.title}」`, { variant: 'info', durationMs: 8000 })
           }
-        } else if (evt.type === 'auto-play-ambient') {
-          if (!ambientEngine.isPlaying()) {
-            try {
-              ambientEngine.play(ambientEngine.getLastScene(), ambientEngine.getVolume())
-            } catch {
-              // ignore autoplay restriction
-            }
-          }
-        } else if (evt.type === 'stop-ambient-if-auto') {
-          if (ambientEngine.isPlaying()) ambientEngine.stop()
-        }
-      }))
-    }
-
-    const pushAmbient = (playing: boolean) => {
-      const sceneId = ambientEngine.getLastScene()
-      const label = AMBIENT_SCENES.find((s) => s.id === sceneId)?.label ?? '雨声'
-      void api.engineSyncAmbient?.(playing, label)
-    }
-    pushAmbient(ambientEngine.isPlaying())
-    unsubs.push(ambientEngine.subscribe((playing) => pushAmbient(playing)))
-
-    if (api.onFloatingAction) {
-      unsubs.push(api.onFloatingAction((cmd: FloatingCommand) => {
-        if (cmd.type === 'toggle-ambient') {
-          try {
-            const on = ambientEngine.toggle()
-            showToast(on ? '已开启声景' : '声景已暂停')
-          } catch {
-            showToast('当前环境不支持音频播放', { variant: 'warning' })
-          }
         }
       }))
     }
@@ -376,14 +339,6 @@ export function useGlobalTimers() {
         }
         if (action === 'toggle-mini') {
           await ui.toggleFloating()
-          return
-        }
-        if (action === 'toggle-ambient') {
-          try {
-            ambientEngine.toggle()
-          } catch {
-            // ignore
-          }
         }
       }))
     }
@@ -458,11 +413,6 @@ export function useGlobalTimers() {
     if (isTauri || !loaded) return
     pushSyncNow()
   }, [isTauri, loaded, focus?.sessionId, focus?.segmentStartAt, focus?.taskId, breakTimer?.startedAt, settings, events, entries, tasks])
-
-  useEffect(() => {
-    if (isTauri || !loaded) return
-    return ambientEngine.subscribe(() => pushSyncNow())
-  }, [isTauri, loaded])
 
   // 开始新专注时自动浮出桌面悬浮窗（不抢占焦点）；忽略初始恢复的旧会话
   useEffect(() => {
@@ -726,14 +676,9 @@ export function useGlobalTimers() {
       if (cmd.type === 'skip-break') { s.skipBreak(); return }
       if (cmd.type === 'set-style') { void s.updateSettings({ floatingWidgetStyle: cmd.style }); return }
       if (cmd.type === 'set-auto-hide') { void s.updateSettings({ floatingAutoHide: cmd.enabled }); return }
-      if (cmd.type === 'toggle-ambient') {
-        try {
-          const on = ambientEngine.toggle()
-          showToast(on ? '已开启声景' : '声景已暂停')
-        } catch {
-          showToast('当前环境不支持音频播放', { variant: 'warning' })
-        }
-      }
+      if (cmd.type === 'media-toggle') { void api.mediaControl?.('toggle'); return }
+      if (cmd.type === 'media-prev') { void api.mediaControl?.('previous'); return }
+      if (cmd.type === 'media-next') { void api.mediaControl?.('next') }
     })
   }, [isTauri])
 

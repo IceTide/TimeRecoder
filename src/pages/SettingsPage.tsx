@@ -13,7 +13,7 @@ import { blockRuleKey } from '../domain/focusGuard'
 import { learnedRuleKey, learnRules } from '../domain/smartClassify'
 import { entriesToCsv } from '../domain/analytics'
 import { exportReport } from '../domain/reportExport'
-import { playCompletionChime } from '../domain/ambientSound'
+import { playCompletionChime } from '../domain/chime'
 import {
   applyGlassOpacityToDom, DEFAULT_GLASS_OPACITY, MAX_GLASS_OPACITY, MIN_GLASS_OPACITY,
 } from '../domain/glass'
@@ -548,6 +548,18 @@ export default function SettingsPage() {
                     <button
                       className={`switch ${settings.autoShowFloatingOnFocus ? 'on' : ''}`}
                       onClick={() => void updateSettings({ autoShowFloatingOnFocus: !settings.autoShowFloatingOnFocus })}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+                  <div className="setting-row">
+                    <div>
+                      <div className="setting-row-title">开始专注时自动联动音乐播放</div>
+                      <div className="setting-row-desc">若当前系统播放器处于暂停状态，开始专注时自动继续播放；结束时仅暂停由专注自动恢复的播放</div>
+                    </div>
+                    <button
+                      className={`switch ${settings.autoPlayAmbientOnFocus ? 'on' : ''}`}
+                      onClick={() => void updateSettings({ autoPlayAmbientOnFocus: !settings.autoPlayAmbientOnFocus })}
                     >
                       <span className="switch-knob" />
                     </button>

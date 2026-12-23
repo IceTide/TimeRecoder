@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
-  ChevronDown, Maximize2, Pause, Play, Plus, Radio, Square, X,
+  ChevronDown, Maximize2, Music2, Pause, Play, Plus, SkipBack, SkipForward, Square, X,
 } from 'lucide-react'
 import { fmtDurationShort } from '../domain/time'
 import { applyGlassOpacityToDom } from '../domain/glass'
-import type { FloatingCommand, FloatingStatePayload, FloatingWidgetStyle } from '../types'
+import { useMediaControl } from '../hooks/useMediaControl'
+import type { FloatingCommand, FloatingStatePayload, FloatingWidgetStyle, MediaStatePayload } from '../types'
 
 const STYLE_OPTIONS: { id: FloatingWidgetStyle; label: string }[] = [
   { id: 'timer', label: '计时' },
@@ -104,12 +105,11 @@ export const DEFAULT_FLOATING_STATE: FloatingStatePayload = {
   presets: [25, 50, 90],
   widgetStyle: 'timer',
   autoHideOnHover: false,
-  ambientOn: false,
-  ambientSceneLabel: '雨声',
 }
 
 interface ShellProps {
   state: FloatingStatePayload
+  media?: MediaStatePayload
   standalone: boolean
   onCmd: (cmd: FloatingCommand) => void
   onAlignChange?: (align: 'left' | 'right') => void
@@ -117,7 +117,7 @@ interface ShellProps {
   onInAppMove?: (x: number, y: number) => void
 }
 
-export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inAppPos, onInAppMove }: ShellProps) {
+export function RizeFloatingShell({ state, media, standalone, onCmd, onAlignChange, inAppPos, onInAppMove }: ShellProps) {
   const pillRef = useRef<HTMLDivElement>(null)
   const stackRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{
@@ -246,7 +246,7 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
     const ro = new ResizeObserver(syncWindowSize)
     ro.observe(stackEl)
     return () => ro.disconnect()
-  }, [standalone, menuOpen, effectiveStyle, Boolean(upcoming), state.timeText, state.label, state.todayFocusSec])
+  }, [standalone, menuOpen, effectiveStyle, Boolean(upcoming), Boolean(media?.hasSession), state.timeText, state.label, state.todayFocusSec])
 
   useEffect(() => {
     if (!standalone) return
@@ -646,15 +646,61 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
                 <span className="switch-knob" />
               </span>
             </button>
-            <button
-              className={`rize-toggle-row ${state.ambientOn ? 'active' : ''}`}
-              onClick={() => onCmd({ type: 'toggle-ambient' })}
-            >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Radio size={12} />声景 · {state.ambientSceneLabel}
-              </span>
-              <span className="rize-chip-state">{state.ambientOn ? '播放中' : '关闭'}</span>
-            </button>
+            {media?.hasSession ? (
+              <div className="rize-media-card" aria-label="系统媒体控制">
+                <div className="rize-media-cover">
+                  {media.thumbnail ? (
+                    <img src={media.thumbnail} alt="" draggable={false} />
+                  ) : (
+                    <Music2 size={13} strokeWidth={1.7} aria-hidden="true" />
+                  )}
+                </div>
+                <div className="rize-media-meta">
+                  <div className="rize-media-title truncate">{media.title || '未知曲目'}</div>
+                  <div className="rize-media-sub truncate">
+                    {media.artist || media.sourceAppName || '系统媒体'}
+                  </div>
+                </div>
+                <div className="rize-media-btns">
+                  <button
+                    type="button"
+                    className="rize-media-btn"
+                    disabled={!media.canPrevious}
+                    aria-label="上一首"
+                    onClick={() => onCmd({ type: 'media-prev' })}
+                  >
+                    <SkipBack size={11} strokeWidth={1.9} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`rize-media-btn play ${media.playing ? 'playing' : ''}`}
+                    disabled={!media.canPlayPause}
+                    aria-label={media.playing ? '暂停播放' : '继续播放'}
+                    onClick={() => onCmd({ type: 'media-toggle' })}
+                  >
+                    {media.playing ? (
+                      <Pause size={10} fill="currentColor" />
+                    ) : (
+                      <Play size={10} fill="currentColor" style={{ marginLeft: 1 }} />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="rize-media-btn"
+                    disabled={!media.canNext}
+                    aria-label="下一首"
+                    onClick={() => onCmd({ type: 'media-next' })}
+                  >
+                    <SkipForward size={11} strokeWidth={1.9} />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rize-media-empty">
+                <Music2 size={12} strokeWidth={1.6} aria-hidden="true" />
+                <span>暂无系统媒体播放</span>
+              </div>
+            )}
           </div>
 
           <div className="rize-menu-foot">
@@ -673,6 +719,7 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
 
 export function StandaloneFloatingWidget() {
   const [align, setAlign] = useState<'left' | 'right'>('right')
+  const { media } = useMediaControl()
   const [state, setState] = useState<FloatingStatePayload>(() => {
     if (typeof window === 'undefined') return DEFAULT_FLOATING_STATE
     const params = new URLSearchParams(window.location.search)
@@ -731,6 +778,7 @@ export function StandaloneFloatingWidget() {
     <div className={`rize-host standalone ${align === 'left' ? 'align-left' : ''}`}>
       <RizeFloatingShell
         state={state}
+        media={media}
         standalone
         onAlignChange={setAlign}
         onCmd={(cmd) => {

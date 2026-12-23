@@ -1,6 +1,7 @@
 mod commands;
 mod engine;
 mod floating;
+mod media_control;
 mod storage;
 mod tray;
 mod win_monitor;
@@ -182,6 +183,7 @@ pub fn run() {
             let saved = load_window_state_from_dir(&data_dir);
             app.manage(AppState::new(saved, data_dir.clone()));
             app.manage(EngineHandle::new(data_dir));
+            app.manage(media_control::MediaControlHandle::new());
             engine::seed_initial_caches(&handle);
 
             if let Some(win) = app.get_webview_window("main") {
@@ -196,6 +198,7 @@ pub fn run() {
             let _ = app.global_shortcut().register(sc_toggle);
 
             engine::spawn_engine_loop(handle.clone());
+            media_control::spawn_media_worker(handle.clone());
             win_monitor::spawn_power_listener(handle);
             Ok(())
         })
@@ -240,7 +243,8 @@ pub fn run() {
             commands::engine_skip_break,
             commands::engine_dismiss_banner,
             commands::engine_snooze_schedule,
-            commands::engine_sync_ambient,
+            commands::media_get_state,
+            commands::media_control_action,
             commands::engine_reset_runtime,
             commands::storage_get_info,
             commands::storage_read_db,
