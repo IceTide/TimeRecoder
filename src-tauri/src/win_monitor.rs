@@ -35,11 +35,13 @@ mod imp {
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
-        GetMessageW, GetWindowTextW, GetWindowThreadProcessId, RegisterClassW, ShowWindow,
-        TranslateMessage, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
-        SW_SHOWNOACTIVATE, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSW, WTS_SESSION_LOCK,
-        WTS_SESSION_UNLOCK,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassLongPtrW, GetCursorPos,
+        GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowTextW,
+        GetWindowThreadProcessId, RegisterClassW, SetClassLongPtrW, SetWindowLongPtrW,
+        SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, GCL_STYLE, GWL_STYLE,
+        HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_POWERBROADCAST,
+        WM_WTSSESSION_CHANGE, WNDCLASSW, WS_CLIPCHILDREN, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     };
 
     static POWER_APP: OnceLock<AppHandle> = OnceLock::new();
@@ -121,6 +123,40 @@ mod imp {
         }
         unsafe {
             ShowWindow(hwnd as *mut c_void, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    pub fn enable_flicker_free_resize(hwnd: isize) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let h = hwnd as *mut c_void;
+            let style = GetWindowLongPtrW(h, GWL_STYLE);
+            let next_style = style | (WS_CLIPCHILDREN as isize);
+            let mut changed = false;
+            if next_style != style {
+                SetWindowLongPtrW(h, GWL_STYLE, next_style);
+                changed = true;
+            }
+            let class_style = GetClassLongPtrW(h, GCL_STYLE);
+            let strip = (CS_HREDRAW | CS_VREDRAW) as usize;
+            let next_class_style = class_style & !strip;
+            if next_class_style != class_style {
+                SetClassLongPtrW(h, GCL_STYLE, next_class_style as isize);
+                changed = true;
+            }
+            if changed {
+                SetWindowPos(
+                    h,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
         }
     }
 
@@ -221,9 +257,12 @@ mod imp {
 
     pub fn show_window_no_activate(_hwnd: isize) {}
 
+    pub fn enable_flicker_free_resize(_hwnd: isize) {}
+
     pub fn spawn_power_listener(_app: AppHandle) {}
 }
 
 pub use imp::{
-    get_active_window_info, get_cursor_pos, show_window_no_activate, spawn_power_listener,
+    enable_flicker_free_resize, get_active_window_info, get_cursor_pos, show_window_no_activate,
+    spawn_power_listener,
 };

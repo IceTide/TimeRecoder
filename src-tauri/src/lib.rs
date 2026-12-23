@@ -16,6 +16,14 @@ use tauri::{
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use window_state::{is_rect_visible_on_monitors, load_window_state};
 
+pub fn theme_bg_color(theme: &str) -> Color {
+    if theme == "light" {
+        Color(242, 242, 245, 255)
+    } else {
+        Color(20, 20, 22, 255)
+    }
+}
+
 pub fn configure_main_window(app: &AppHandle, win: &WebviewWindow, show: bool) {
     let saved = {
         let state = app.state::<AppState>();
@@ -28,6 +36,7 @@ pub fn configure_main_window(app: &AppHandle, win: &WebviewWindow, show: bool) {
     } else {
         Theme::Dark
     }));
+    let _ = win.set_background_color(Some(theme_bg_color(&theme)));
 
     let scale = win.scale_factor().unwrap_or(1.0);
     let w_log = saved.width.max(920) as f64;
@@ -62,7 +71,13 @@ pub fn configure_main_window(app: &AppHandle, win: &WebviewWindow, show: bool) {
             }
         }
         WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-            commands::persist_main_bounds(&app_evt);
+            #[cfg(windows)]
+            if let Some(w) = app_evt.get_webview_window("main") {
+                if let Ok(hwnd) = w.hwnd() {
+                    win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
+                }
+            }
+            commands::schedule_persist_main_bounds(&app_evt);
         }
         _ => {}
     });
@@ -70,6 +85,10 @@ pub fn configure_main_window(app: &AppHandle, win: &WebviewWindow, show: bool) {
     if show {
         let _ = win.show();
         let _ = win.set_focus();
+    }
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
     }
 }
 
@@ -97,12 +116,7 @@ pub fn create_main_window(app: &AppHandle, show: bool) -> tauri::Result<WebviewW
         let ws = state.window_state.lock().unwrap();
         (ws.width.max(920) as f64, ws.height.max(620) as f64)
     };
-    let is_light = engine::get_theme(app) == "light";
-    let bg = if is_light {
-        Color(242, 242, 245, 255)
-    } else {
-        Color(20, 20, 22, 255)
-    };
+    let bg = theme_bg_color(&engine::get_theme(app));
 
     let win = match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("TimeRecoder")

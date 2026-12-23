@@ -132,19 +132,17 @@ export default function AmbientCanvas() {
     }
 
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    let width = window.innerWidth
-    let height = window.innerHeight
+    let width = Math.max(1, window.innerWidth)
+    let height = Math.max(1, window.innerHeight)
 
-    const resize = () => {
-      width = window.innerWidth
-      height = window.innerHeight
-      canvas.width = Math.max(1, width)
-      canvas.height = Math.max(1, height)
-      canvas.style.width = `${width}px`
-      canvas.style.height = `${height}px`
+    const applyCanvasSize = (nextW: number, nextH: number) => {
+      width = Math.max(1, nextW)
+      height = Math.max(1, nextH)
+      canvas.width = width
+      canvas.height = height
       ctx.setTransform(1, 0, 0, 1, 0, 0)
     }
-    resize()
+    applyCanvasSize(width, height)
 
     const isLight = theme === 'light'
     const neutralRgb = isLight ? '99, 99, 102' : '212, 212, 216'
@@ -254,11 +252,33 @@ export default function AmbientCanvas() {
       }
     }
 
+    let resizeTimer = 0
+    const onResize = () => {
+      if (resizeTimer) window.clearTimeout(resizeTimer)
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = 0
+        const prevW = width
+        const prevH = height
+        const nextW = Math.max(1, window.innerWidth)
+        const nextH = Math.max(1, window.innerHeight)
+        if (nextW === prevW && nextH === prevH) return
+        const sx = nextW / Math.max(1, prevW)
+        const sy = nextH / Math.max(1, prevH)
+        for (const p of particles) {
+          p.x *= sx
+          p.y *= sy
+        }
+        applyCanvasSize(nextW, nextH)
+        drawFrame()
+      }, 140)
+    }
+
     drawFrame()
     if (!windowFocused || reduced) {
-      window.addEventListener('resize', resize)
+      window.addEventListener('resize', onResize)
       return () => {
-        window.removeEventListener('resize', resize)
+        if (resizeTimer) window.clearTimeout(resizeTimer)
+        window.removeEventListener('resize', onResize)
       }
     }
 
@@ -291,15 +311,16 @@ export default function AmbientCanvas() {
       rafId = window.requestAnimationFrame(loop)
     }
 
-    window.addEventListener('resize', resize)
+    window.addEventListener('resize', onResize)
     window.addEventListener('pointermove', onMove, { passive: true })
     window.addEventListener('pointerleave', onLeave)
     window.addEventListener('pointerdown', onDown, { passive: true })
     rafId = window.requestAnimationFrame(loop)
 
     return () => {
+      if (resizeTimer) window.clearTimeout(resizeTimer)
       window.cancelAnimationFrame(rafId)
-      window.removeEventListener('resize', resize)
+      window.removeEventListener('resize', onResize)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerleave', onLeave)
       window.removeEventListener('pointerdown', onDown)

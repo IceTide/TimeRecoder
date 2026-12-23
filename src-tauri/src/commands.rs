@@ -39,6 +39,7 @@ pub struct AppState {
     pub main_hide_gen: Arc<AtomicU64>,
     pub creating_main: Arc<AtomicBool>,
     pub creating_floating: Arc<AtomicBool>,
+    pub bounds_save_gen: Arc<AtomicU64>,
     pub pending_app_action: Mutex<Option<String>>,
 }
 
@@ -80,6 +81,7 @@ impl AppState {
             main_hide_gen: Arc::new(AtomicU64::new(0)),
             creating_main: Arc::new(AtomicBool::new(false)),
             creating_floating: Arc::new(AtomicBool::new(false)),
+            bounds_save_gen: Arc::new(AtomicU64::new(0)),
             pending_app_action: Mutex::new(None),
         }
     }
@@ -164,6 +166,46 @@ pub fn toggle_main_window(app: &AppHandle) {
         }
     }
     show_main_window(app);
+}
+
+pub fn schedule_persist_main_bounds(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    if *state.mini_mode.lock().unwrap() {
+        return;
+    }
+    let is_max = win.is_maximized().unwrap_or(false);
+    let bounds = if !is_max {
+        match (win.outer_position(), win.outer_size(), win.scale_factor()) {
+            (Ok(pos), Ok(sz), Ok(scale)) => Some((pos, sz, scale)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    {
+        let mut ws = state.window_state.lock().unwrap();
+        ws.is_maximized = Some(is_max);
+        if let Some((pos, sz, scale)) = bounds {
+            ws.x = Some(pos.x);
+            ws.y = Some(pos.y);
+            ws.width = ((sz.width as f64) / scale).round().max(920.0) as u32;
+            ws.height = ((sz.height as f64) / scale).round().max(620.0) as u32;
+        }
+    }
+    let gen = state.bounds_save_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let app_bg = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(350));
+        let st = app_bg.state::<AppState>();
+        if st.bounds_save_gen.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let snapshot = st.window_state.lock().unwrap().clone();
+        save_window_state(&app_bg, &snapshot);
+    });
 }
 
 pub fn persist_main_bounds(app: &AppHandle) {
@@ -332,6 +374,10 @@ pub fn set_mini_mode(app: AppHandle, state: State<AppState>, enabled: bool) -> b
         let _ = win.set_always_on_top(false);
         let _ = win.set_resizable(true);
         let _ = win.set_min_size(Some(LogicalSize::new(920.0, 620.0)));
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
+        }
         let saved = state.saved_normal_bounds.lock().unwrap().take();
         if let Some((pos, sz, is_max)) = saved {
             let _ = win.set_position(pos);
@@ -501,6 +547,7 @@ pub fn sync_window_theme(app: AppHandle, theme: String) {
     } else {
         Theme::Dark
     }));
+    let _ = win.set_background_color(Some(crate::theme_bg_color(&theme)));
 }
 
 #[tauri::command]
@@ -665,6 +712,10 @@ pub fn main_toggle_maximize(app: AppHandle) {
             let _ = win.unmaximize();
         } else {
             let _ = win.maximize();
+        }
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
         }
     }
 }
