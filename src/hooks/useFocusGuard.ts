@@ -20,11 +20,13 @@ export function useFocusGuard() {
   const lastAlertRef = useRef<{ keyword: string; at: number } | null>(null)
 
   useEffect(() => {
+    if (window.electronAPI?.isTauri) return
     useUIStore.getState().setFocusGuardLastHit(null)
     lastAlertRef.current = null
   }, [focusSessionId])
 
   useEffect(() => {
+    if (window.electronAPI?.isTauri) return
     if (!isRunning || !enabled) {
       if (!focusSessionId) useUIStore.getState().setFocusGuardLastHit(null)
       return

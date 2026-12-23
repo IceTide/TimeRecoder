@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { useStore } from '../store/useStore'
+import { buildEngineContextPayload, useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import { fmtClock } from '../domain/time'
@@ -8,7 +8,7 @@ import { computeAutoPollIntervalSec } from '../domain/focusApps'
 import {
   calcEventFocusMinutes, eventTriggerKey, findDueScheduleEvent, shouldAutoStartSchedule,
 } from '../domain/scheduleTrigger'
-import type { EventType, FloatingCommand, FloatingStatePayload, FloatingUpcomingEvent } from '../types'
+import type { EngineEvent, EventType, FloatingCommand, FloatingStatePayload, FloatingUpcomingEvent } from '../types'
 
 const handledScheduleKeys = new Set<string>()
 const snoozedScheduleMap = new Map<string, number>()
@@ -18,6 +18,9 @@ export function snoozeScheduleEvent(key: string, minutes = 10): void {
   snoozedScheduleMap.set(key, Date.now() + Math.max(1, minutes) * 60_000)
   const ui = useUIStore.getState()
   if (ui.dueEventPrompt?.key === key) ui.setDueEventPrompt(null)
+  if (window.electronAPI?.isTauri) {
+    void window.electronAPI.engineSnoozeSchedule?.(key, minutes)
+  }
 }
 
 export function clearDueSchedulePrompt(key?: string): void {
@@ -160,6 +163,7 @@ export function buildFloatingPayload(
  * 4. Electron 系统托盘与桌面悬浮窗实时同步、锁屏/休眠结算与全局快捷键动作
  */
 export function useGlobalTimers() {
+  const isTauri = Boolean(typeof window !== 'undefined' && window.electronAPI?.isTauri)
   const autoEnabled = useStore((s) => s.settings.autoEnabled)
   const autoIntervalSec = useStore((s) => s.settings.autoIntervalSec)
   const loaded = useStore((s) => s.loaded)
@@ -169,9 +173,12 @@ export function useGlobalTimers() {
   const events = useStore((s) => s.events)
   const entries = useStore((s) => s.entries)
   const tasks = useStore((s) => s.tasks)
+  const projects = useStore((s) => s.projects)
+  const sessions = useStore((s) => s.sessions)
   const lastBreakReminderRef = useRef<number>(Date.now())
   const lastTrayKeyRef = useRef<string>('')
   const lastFloatKeyRef = useRef<string>('')
+  const lastEngineCtxKeyRef = useRef<string>('')
   const checkingScheduleRef = useRef<boolean>(false)
   const prevFocusSessionIdRef = useRef<number | null | undefined>(undefined)
   const floatingOpenRef = useRef<boolean>(false)
@@ -234,7 +241,167 @@ export function useGlobalTimers() {
     }
   }
 
+  // Tauri 2 模式：订阅 Rust 无头后台引擎事件并同步 Dexie 上下文与声景状态
   useEffect(() => {
+    if (!isTauri || !loaded) return
+    const api = window.electronAPI
+    if (!api) return
+    const unsubs: (() => void)[] = []
+
+    if (api.onEngineState) {
+      unsubs.push(api.onEngineState((snap) => useStore.getState().applyEngineSnapshot(snap)))
+    }
+    if (api.onEngineCommit) {
+      unsubs.push(api.onEngineCommit((commits) => {
+        void useStore.getState().ingestEngineCommits(commits)
+      }))
+    }
+    if (api.onEngineEvent) {
+      unsubs.push(api.onEngineEvent((evt: EngineEvent) => {
+        if (evt.type === 'focus-completed') {
+          showToast(`已完成 ${evt.plannedMin} 分钟专注！`, { variant: 'success' })
+        } else if (evt.type === 'break-completed') {
+          if (evt.playChime) playCompletionChime('break')
+          showToast('休息结束，随时可以继续专注', { variant: 'info' })
+        } else if (evt.type === 'break-reminder') {
+          showToast(`已经连续使用 ${evt.minutes} 分钟，起身活动一下吧`, {
+            variant: 'info',
+            action: { label: '开始短休', onClick: () => useStore.getState().startBreak('short') },
+          })
+        } else if (evt.type === 'focus-guard-hit') {
+          showToast(`专注守护：检测到「${evt.keyword}」，回到当前任务`, { variant: 'warning' })
+        } else if (evt.type === 'schedule-auto-started') {
+          showToast(`已自动开始「${evt.title}」(${evt.plannedMin}m)`, {
+            variant: 'success',
+            durationMs: 10_000,
+            action: {
+              label: '撤销',
+              onClick: async () => {
+                await useStore.getState().cancelFocus()
+                showToast('已撤销自动开始的专注')
+              },
+            },
+          })
+        } else if (evt.type === 'schedule-due') {
+          const { prompt, canAct } = evt
+          if (prompt.type === 'task') {
+            showToast(`日程到点：「${prompt.title}」`, {
+              variant: 'info',
+              durationMs: 8000,
+              action: canAct
+                ? {
+                    label: `专注 ${prompt.plannedMin}m`,
+                    onClick: async () => {
+                      await useStore.getState().startFocus({
+                        mode: 'countdown',
+                        plannedMin: prompt.plannedMin,
+                        taskId: prompt.taskId,
+                        projectId: prompt.projectId,
+                        customLabel: prompt.taskId === undefined ? prompt.title : undefined,
+                      })
+                      useUIStore.getState().setDueEventPrompt(null)
+                      useUIStore.getState().navigate({ type: 'focus' })
+                    },
+                  }
+                : undefined,
+            })
+          } else if (prompt.type === 'break') {
+            showToast(`休息时间：「${prompt.title}」`, {
+              variant: 'info',
+              durationMs: 8000,
+              action: canAct
+                ? {
+                    label: '开始休息',
+                    onClick: () => {
+                      useStore.getState().startBreak('short')
+                      useUIStore.getState().setDueEventPrompt(null)
+                    },
+                  }
+                : undefined,
+            })
+          } else {
+            showToast(`日程提醒：「${prompt.title}」`, { variant: 'info', durationMs: 8000 })
+          }
+        } else if (evt.type === 'auto-play-ambient') {
+          if (!ambientEngine.isPlaying()) {
+            try {
+              ambientEngine.play(ambientEngine.getLastScene(), ambientEngine.getVolume())
+            } catch {
+              // ignore autoplay restriction
+            }
+          }
+        } else if (evt.type === 'stop-ambient-if-auto') {
+          if (ambientEngine.isPlaying()) ambientEngine.stop()
+        }
+      }))
+    }
+
+    const pushAmbient = (playing: boolean) => {
+      const sceneId = ambientEngine.getLastScene()
+      const label = AMBIENT_SCENES.find((s) => s.id === sceneId)?.label ?? '雨声'
+      void api.engineSyncAmbient?.(playing, label)
+    }
+    pushAmbient(ambientEngine.isPlaying())
+    unsubs.push(ambientEngine.subscribe((playing) => pushAmbient(playing)))
+
+    if (api.onFloatingAction) {
+      unsubs.push(api.onFloatingAction((cmd: FloatingCommand) => {
+        if (cmd.type === 'toggle-ambient') {
+          try {
+            const on = ambientEngine.toggle()
+            showToast(on ? '已开启声景' : '声景已暂停')
+          } catch {
+            showToast('当前环境不支持音频播放', { variant: 'warning' })
+          }
+        }
+      }))
+    }
+
+    if (api.onAppAction) {
+      unsubs.push(api.onAppAction(async (action) => {
+        const ui = useUIStore.getState()
+        if (action === 'prepare-quit') {
+          api.quitReady?.()
+          return
+        }
+        if (action === 'goto-settings') {
+          ui.navigate({ type: 'settings' })
+          return
+        }
+        if (action === 'toggle-mini') {
+          await ui.toggleFloating()
+          return
+        }
+        if (action === 'toggle-ambient') {
+          try {
+            ambientEngine.toggle()
+          } catch {
+            // ignore
+          }
+        }
+      }))
+    }
+
+    return () => unsubs.forEach((fn) => fn())
+  }, [isTauri, loaded])
+
+  // Tauri 2 模式：将 Dexie 上下文与设置防抖同步给 Rust 后台引擎
+  useEffect(() => {
+    if (!isTauri || !loaded) return
+    const api = window.electronAPI
+    if (!api?.syncEngineContext) return
+    const timer = window.setTimeout(() => {
+      const payload = buildEngineContextPayload(useStore.getState())
+      const key = JSON.stringify(payload)
+      if (key === lastEngineCtxKeyRef.current) return
+      lastEngineCtxKeyRef.current = key
+      void api.syncEngineContext?.(payload)
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [isTauri, loaded, settings, tasks, projects, events, entries, sessions])
+
+  useEffect(() => {
+    if (isTauri) return
     const api = window.electronAPI
     if (!api) return
     api.isFloatingOpen?.().then((open) => {
@@ -248,45 +415,46 @@ export function useGlobalTimers() {
         pushSyncNow()
       }
     })
-  }, [])
+  }, [isTauri])
 
   const isFocusingRunning = Boolean(focus && focus.segmentStartAt !== null)
   const isBreaking = Boolean(breakTimer)
 
   // 自动追踪定时轮询：休息期间暂停；专注运行期间收紧至最高 15 秒采样以记录应用组成
   useEffect(() => {
-    if (!loaded || !autoEnabled || isBreaking) return
+    if (isTauri || !loaded || !autoEnabled || isBreaking) return
     const poll = () => { void useStore.getState().pollAuto() }
     poll()
     const intervalMs = computeAutoPollIntervalSec(autoIntervalSec, isFocusingRunning) * 1000
     const timer = window.setInterval(poll, intervalMs)
     return () => window.clearInterval(timer)
-  }, [loaded, autoEnabled, autoIntervalSec, isFocusingRunning, isBreaking])
+  }, [isTauri, loaded, autoEnabled, autoIntervalSec, isFocusingRunning, isBreaking])
 
   // 窗口卸载前结算当前自动追踪段与专注应用片段
   useEffect(() => {
+    if (isTauri) return
     const onLeave = () => {
       void useStore.getState().flushAuto()
       useStore.getState().flushFocusAppSegment()
     }
     window.addEventListener('beforeunload', onLeave)
     return () => window.removeEventListener('beforeunload', onLeave)
-  }, [])
+  }, [isTauri])
 
   // 状态变化时立即推送至系统托盘与独立悬浮窗（<50ms 响应）
   useEffect(() => {
-    if (!loaded) return
+    if (isTauri || !loaded) return
     pushSyncNow()
-  }, [loaded, focus?.sessionId, focus?.segmentStartAt, focus?.taskId, breakTimer?.startedAt, settings, events, entries, tasks])
+  }, [isTauri, loaded, focus?.sessionId, focus?.segmentStartAt, focus?.taskId, breakTimer?.startedAt, settings, events, entries, tasks])
 
   useEffect(() => {
-    if (!loaded) return
+    if (isTauri || !loaded) return
     return ambientEngine.subscribe(() => pushSyncNow())
-  }, [loaded])
+  }, [isTauri, loaded])
 
   // 开始新专注时自动浮出桌面悬浮窗（不抢占焦点）；忽略初始恢复的旧会话
   useEffect(() => {
-    if (!loaded) return
+    if (isTauri || !loaded) return
     const curId = focus?.sessionId ?? null
     if (prevFocusSessionIdRef.current === undefined) {
       prevFocusSessionIdRef.current = curId
@@ -302,7 +470,7 @@ export function useGlobalTimers() {
     } else {
       useUIStore.getState().setFloatingPreviewOpen(true)
     }
-  }, [loaded, focus?.sessionId])
+  }, [isTauri, loaded, focus?.sessionId])
 
   // 开始专注或休息时自动收起到点日程提醒条
   useEffect(() => {
@@ -315,7 +483,7 @@ export function useGlobalTimers() {
 
   // 计时/日程/久坐调度：有计时任务时 1s 精确推进；待机时降频至 15s 减少后台唤醒
   useEffect(() => {
-    if (!loaded) return
+    if (isTauri || !loaded) return
     const checkDueSchedule = async () => {
       if (checkingScheduleRef.current) return
       const state = useStore.getState()
@@ -501,10 +669,11 @@ export function useGlobalTimers() {
     const timer = window.setInterval(runTick, hasActiveTimer ? 1000 : 15_000)
 
     return () => window.clearInterval(timer)
-  }, [loaded, hasActiveTimer])
+  }, [isTauri, loaded, hasActiveTimer])
 
   // 独立悬浮窗结构化指令监听
   useEffect(() => {
+    if (isTauri) return
     const api = window.electronAPI
     if (!api?.onFloatingAction) return
     return api.onFloatingAction((cmd: FloatingCommand) => {
@@ -554,10 +723,11 @@ export function useGlobalTimers() {
         }
       }
     })
-  }, [])
+  }, [isTauri])
 
   // Electron 系统托盘 / 全局快捷键动作监听
   useEffect(() => {
+    if (isTauri) return
     const api = window.electronAPI
     if (!api?.onAppAction) return
     return api.onAppAction(async (action) => {
@@ -614,10 +784,11 @@ export function useGlobalTimers() {
         }
       }
     })
-  }, [])
+  }, [isTauri])
 
   // Electron 系统休眠 / 锁屏感知：自动结算正在进行的自动追踪段
   useEffect(() => {
+    if (isTauri) return
     const api = window.electronAPI
     if (!api?.onPowerEvent) return
     return api.onPowerEvent((evt) => {
@@ -626,5 +797,5 @@ export function useGlobalTimers() {
         useStore.getState().flushFocusAppSegment()
       }
     })
-  }, [])
+  }, [isTauri])
 }

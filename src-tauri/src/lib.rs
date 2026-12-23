@@ -1,18 +1,117 @@
 mod commands;
+mod engine;
 mod floating;
 mod tray;
 mod win_monitor;
 mod window_state;
 
 use commands::AppState;
+use engine::EngineHandle;
 use std::sync::atomic::Ordering;
-use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, WindowEvent};
+use tauri::window::Color;
+use tauri::{
+    AppHandle, LogicalSize, Manager, PhysicalPosition, Theme, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use window_state::{is_rect_visible_on_monitors, load_window_state};
 
+pub fn configure_main_window(app: &AppHandle, win: &WebviewWindow, show: bool) {
+    let saved = {
+        let state = app.state::<AppState>();
+        let ws = state.window_state.lock().unwrap().clone();
+        ws
+    };
+    let theme = engine::get_theme(app);
+    let _ = win.set_theme(Some(if theme == "light" {
+        Theme::Light
+    } else {
+        Theme::Dark
+    }));
+
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let w_log = saved.width.max(920) as f64;
+    let h_log = saved.height.max(620) as f64;
+    let _ = win.set_size(LogicalSize::new(w_log, h_log));
+
+    if let (Some(sx), Some(sy)) = (saved.x, saved.y) {
+        let monitors = app.available_monitors().unwrap_or_default();
+        let wp = (w_log * scale).round() as i32;
+        let hp = (h_log * scale).round() as i32;
+        if is_rect_visible_on_monitors(sx, sy, wp, hp, &monitors, 80) {
+            let _ = win.set_position(PhysicalPosition::new(sx, sy));
+        } else {
+            let _ = win.center();
+        }
+    } else {
+        let _ = win.center();
+    }
+
+    if saved.is_maximized.unwrap_or(false) && show {
+        let _ = win.maximize();
+    }
+
+    let app_evt = app.clone();
+    win.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            let state = app_evt.state::<AppState>();
+            commands::persist_main_bounds(&app_evt);
+            if !state.is_quitting.load(Ordering::Relaxed) {
+                api.prevent_close();
+                commands::hide_or_destroy_main(&app_evt);
+            }
+        }
+        WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+            commands::persist_main_bounds(&app_evt);
+        }
+        _ => {}
+    });
+
+    if show {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+pub fn create_main_window(app: &AppHandle, show: bool) -> tauri::Result<WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("main") {
+        if show {
+            let _ = existing.unminimize();
+            let _ = existing.show();
+            let _ = existing.set_focus();
+        }
+        return Ok(existing);
+    }
+
+    let (w_log, h_log) = {
+        let state = app.state::<AppState>();
+        let ws = state.window_state.lock().unwrap();
+        (ws.width.max(920) as f64, ws.height.max(620) as f64)
+    };
+    let is_light = engine::get_theme(app) == "light";
+    let bg = if is_light {
+        Color(242, 242, 245, 255)
+    } else {
+        Color(20, 20, 22, 255)
+    };
+
+    let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("TimeRecoder")
+        .inner_size(w_log, h_log)
+        .min_inner_size(920.0, 620.0)
+        .decorations(false)
+        .shadow(true)
+        .visible(false)
+        .background_color(bg)
+        .build()?;
+
+    configure_main_window(app, &win, show);
+    Ok(win)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             commands::show_main_window(app);
         }))
@@ -34,7 +133,7 @@ pub fn run() {
                         Code::KeyD,
                     );
                     if shortcut == &focus_sc {
-                        let _ = app.emit_to("main", "app-action", "toggle-focus");
+                        engine::toggle_focus_shortcut(app);
                     } else if shortcut == &toggle_sc {
                         commands::toggle_main_window(app);
                     }
@@ -44,50 +143,12 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let saved = load_window_state(&handle);
-            app.manage(AppState::new(saved.clone()));
+            app.manage(AppState::new(saved));
+            app.manage(EngineHandle::new(&handle));
+            engine::seed_initial_caches(&handle);
 
             if let Some(win) = app.get_webview_window("main") {
-                let scale = win.scale_factor().unwrap_or(1.0);
-                let w_log = saved.width.max(920) as f64;
-                let h_log = saved.height.max(620) as f64;
-                let _ = win.set_size(LogicalSize::new(w_log, h_log));
-
-                if let (Some(sx), Some(sy)) = (saved.x, saved.y) {
-                    let monitors = app.available_monitors().unwrap_or_default();
-                    let wp = (w_log * scale).round() as i32;
-                    let hp = (h_log * scale).round() as i32;
-                    if is_rect_visible_on_monitors(sx, sy, wp, hp, &monitors, 80) {
-                        let _ = win.set_position(PhysicalPosition::new(sx, sy));
-                    } else {
-                        let _ = win.center();
-                    }
-                } else {
-                    let _ = win.center();
-                }
-
-                if saved.is_maximized.unwrap_or(false) {
-                    let _ = win.maximize();
-                }
-
-                let app_evt = handle.clone();
-                let win_evt = win.clone();
-                win.on_window_event(move |event| match event {
-                    WindowEvent::CloseRequested { api, .. } => {
-                        let state = app_evt.state::<AppState>();
-                        commands::persist_main_bounds(&app_evt);
-                        if !state.is_quitting.load(Ordering::Relaxed) {
-                            api.prevent_close();
-                            let _ = win_evt.hide();
-                            let _ = app_evt.emit_to("main", "window-visibility", false);
-                        }
-                    }
-                    WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-                        commands::persist_main_bounds(&app_evt);
-                    }
-                    _ => {}
-                });
-
-                let _ = win.show();
+                configure_main_window(&handle, &win, true);
             }
 
             let _ = tray::init_tray(&handle);
@@ -97,6 +158,7 @@ pub fn run() {
             let _ = app.global_shortcut().register(sc_focus);
             let _ = app.global_shortcut().register(sc_toggle);
 
+            engine::spawn_engine_loop(handle.clone());
             win_monitor::spawn_power_listener(handle);
             Ok(())
         })
@@ -126,7 +188,33 @@ pub fn run() {
             commands::main_minimize,
             commands::main_toggle_maximize,
             commands::main_close,
+            commands::sync_engine_context,
+            commands::get_engine_snapshot,
+            commands::drain_engine_commits,
+            commands::ack_engine_commits,
+            commands::engine_start_focus,
+            commands::engine_pause_focus,
+            commands::engine_resume_focus,
+            commands::engine_extend_focus,
+            commands::engine_set_focus_note,
+            commands::engine_finish_focus,
+            commands::engine_cancel_focus,
+            commands::engine_start_break,
+            commands::engine_skip_break,
+            commands::engine_dismiss_banner,
+            commands::engine_snooze_schedule,
+            commands::engine_sync_ambient,
+            commands::engine_reset_runtime,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running TimeRecoder");
+        .build(tauri::generate_context!())
+        .expect("error while building TimeRecoder");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            let state = app_handle.state::<AppState>();
+            if !state.is_quitting.load(Ordering::Relaxed) {
+                api.prevent_exit();
+            }
+        }
+    });
 }

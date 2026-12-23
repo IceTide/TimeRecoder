@@ -238,6 +238,160 @@ export interface TrayStatePayload {
 
 export type SystemPowerEvent = 'suspend' | 'resume' | 'lock-screen' | 'unlock-screen'
 
+export interface EngineSettingsPayload {
+  theme: ThemeMode
+  accent: AccentPreset
+  floatingWidgetStyle: FloatingWidgetStyle
+  floatingAutoHide: boolean
+  focusPresets: number[]
+  shortBreakMin: number
+  longBreakMin: number
+  longBreakEvery: number
+  breakReminderMin: number
+  dailyFocusGoalMin: number
+  autoCompleteTaskOnFocus: boolean
+  playCompletionSound: boolean
+  autoStartBreak: boolean
+  autoPlayAmbientOnFocus: boolean
+  autoShowFloatingOnFocus: boolean
+  scheduleReminderEnabled: boolean
+  autoStartScheduleFocus: boolean
+  focusGuardEnabled: boolean
+  focusGuardIntervalSec: number
+  focusGuardRules: BlockRule[]
+  autoEnabled: boolean
+  autoIntervalSec: number
+  autoMinSec: number
+  autoIdlePauseSec: number
+  autoRules: ClassifyRule[]
+}
+
+export interface EngineContextPayload {
+  settings: EngineSettingsPayload
+  tasks: { id: number; title: string; projectId?: number; status: TaskStatus }[]
+  projects: { id: number; name: string; color: string }[]
+  events: {
+    id?: number
+    title: string
+    startAt: number
+    endAt: number
+    type: EventType
+    color?: string
+    taskId?: number
+    projectId?: number
+  }[]
+  todayBaseDayKey: string
+  todayFocusSecBase: number
+  todayCompletedSessionsBase: number
+  syncedThroughSeq: number
+}
+
+export interface EngineStartFocusOptions {
+  mode?: FocusMode
+  plannedMin?: number
+  taskId?: number
+  projectId?: number
+  customLabel?: string
+}
+
+export interface EngineFocusSnapshot {
+  sessionId: number
+  mode: FocusMode
+  taskId?: number
+  projectId?: number
+  customLabel?: string
+  plannedMin: number
+  startAt: number
+  accumulatedSec: number
+  segmentStartAt: number | null
+  pauseCount: number
+  sessionNote: string
+  distractionCount: number
+  appUsage: FocusAppUsage[]
+  activeAppSegment: { app: string; title: string; category: TimeCategory; startAt: number } | null
+  elapsedSec: number
+}
+
+export interface EngineBreakSnapshot {
+  kind: 'short' | 'long'
+  plannedMin: number
+  startedAt: number
+  elapsedSec: number
+}
+
+export interface EngineDueEventPrompt {
+  key: string
+  eventId?: number
+  title: string
+  type: EventType
+  plannedMin: number
+  startAt: number
+  endAt: number
+  taskId?: number
+  projectId?: number
+  color: string
+}
+
+export interface EngineCompletedBanner {
+  sessionId: number
+  taskId?: number
+  taskTitle?: string
+  durationSec: number
+  mode: FocusMode
+  status: 'completed' | 'aborted'
+  completedAt: number
+  distractionCount: number
+  appBreakdown?: FocusAppUsage[]
+}
+
+export interface EngineSnapshot {
+  focus: EngineFocusSnapshot | null
+  breakTimer: EngineBreakSnapshot | null
+  autoCurrent: { app: string; title: string; category: TimeCategory; startAt: number } | null
+  autoIdle: boolean
+  completedBanner: EngineCompletedBanner | null
+  focusGuardLastHit: string | null
+  dueEventPrompt: EngineDueEventPrompt | null
+  pendingAction?: string
+}
+
+export interface EngineFinishResult {
+  bookedSec: number | null
+  snapshot: EngineSnapshot
+}
+
+export type EngineCommit =
+  | {
+      kind: 'focus_finish'
+      seq: number
+      session: FocusSession
+      entry?: TimeEntry
+      completeTaskId?: number
+      playChime: boolean
+      stopAmbient: boolean
+    }
+  | {
+      kind: 'auto_entry'
+      seq: number
+      entry: TimeEntry
+    }
+  | {
+      kind: 'setting_patch'
+      seq: number
+      floatingWidgetStyle?: FloatingWidgetStyle
+      floatingAutoHide?: boolean
+    }
+
+export type EngineEvent =
+  | { type: 'focus-completed'; plannedMin: number }
+  | { type: 'break-completed'; playChime: boolean }
+  | { type: 'break-reminder'; minutes: number }
+  | { type: 'focus-guard-hit'; keyword: string }
+  | { type: 'schedule-auto-started'; title: string; plannedMin: number }
+  | { type: 'schedule-due'; prompt: EngineDueEventPrompt; canAct: boolean }
+  | { type: 'auto-play-ambient' }
+  | { type: 'stop-ambient-if-auto' }
+
 declare global {
   interface Window {
     electronAPI?: {
@@ -279,6 +433,26 @@ declare global {
       windowMinimize?: () => void
       windowToggleMaximize?: () => void
       windowClose?: () => void
+      syncEngineContext?: (ctx: EngineContextPayload) => Promise<void>
+      getEngineSnapshot?: () => Promise<EngineSnapshot>
+      drainEngineCommits?: () => Promise<EngineCommit[]>
+      ackEngineCommits?: (upToSeq: number) => Promise<void>
+      engineStartFocus?: (opts: EngineStartFocusOptions) => Promise<EngineSnapshot>
+      enginePauseFocus?: () => Promise<EngineSnapshot>
+      engineResumeFocus?: () => Promise<EngineSnapshot>
+      engineExtendFocus?: (extraMin: number) => Promise<EngineSnapshot>
+      engineSetFocusNote?: (note: string) => Promise<EngineSnapshot>
+      engineFinishFocus?: (status: 'completed' | 'aborted') => Promise<EngineFinishResult>
+      engineCancelFocus?: () => Promise<EngineSnapshot>
+      engineStartBreak?: (kind: 'short' | 'long') => Promise<EngineSnapshot>
+      engineSkipBreak?: () => Promise<EngineSnapshot>
+      engineDismissBanner?: () => Promise<EngineSnapshot>
+      engineSnoozeSchedule?: (key: string, minutes: number) => Promise<void>
+      engineSyncAmbient?: (playing: boolean, sceneLabel: string) => Promise<void>
+      engineResetRuntime?: () => Promise<void>
+      onEngineState?: (handler: (snap: EngineSnapshot) => void) => () => void
+      onEngineCommit?: (handler: (commits: EngineCommit[]) => void) => () => void
+      onEngineEvent?: (handler: (event: EngineEvent) => void) => () => void
     }
   }
 }

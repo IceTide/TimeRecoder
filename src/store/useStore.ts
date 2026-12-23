@@ -13,13 +13,17 @@ import {
 import { DEFAULT_WRITE_TIME, isValidWriteTime } from '../domain/obsidianLog'
 import { newSubtaskId, nextOccurrence } from '../domain/taskInput'
 import { ACCENT_STORAGE_KEY, AUTO_STORAGE_KEY, FOCUS_STORAGE_KEY, THEME_STORAGE_KEY } from '../domain/storageKeys'
-import { ambientEngine, playCompletionChime } from '../domain/ambientSound'
+import { AMBIENT_SCENES, ambientEngine, playCompletionChime } from '../domain/ambientSound'
 import { buildDemoDataset } from '../domain/demoData'
+import { useUIStore } from './useUIStore'
 import type {
   AccentPreset,
   AppSettings,
   CalendarEvent,
   ClassifyRule,
+  EngineCommit,
+  EngineContextPayload,
+  EngineSnapshot,
   FloatingWidgetStyle,
   FocusAppUsage,
   FocusMode,
@@ -36,6 +40,13 @@ let finishing = false
 let starting = false
 let autoPolling = false
 let shuttingDown = false
+let ingestChain: Promise<void> = Promise.resolve()
+const ingestedSeqs = new Set<number>()
+let lastIngestedEngineSeq = 0
+
+export function getLastIngestedEngineSeq(): number {
+  return lastIngestedEngineSeq
+}
 
 const AUTO_MAX_AGE_MS = 5 * 60 * 1000
 const AUTO_SEGMENT_MAX_MS = 15 * 60 * 1000
@@ -368,6 +379,76 @@ interface State {
 
   seedDemoData: () => Promise<void>
   resetAllData: () => Promise<void>
+  applyEngineSnapshot: (snap: EngineSnapshot) => void
+  ingestEngineCommits: (commits: EngineCommit[], opts?: { silent?: boolean }) => Promise<void>
+}
+
+export function buildEngineContextPayload(
+  state: Pick<State, 'settings' | 'tasks' | 'projects' | 'events' | 'entries' | 'sessions'>,
+): EngineContextPayload {
+  const now = new Date()
+  const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const dayStart = new Date(now)
+  dayStart.setHours(0, 0, 0, 0)
+  const dayStartMs = dayStart.getTime()
+
+  const todayFocusSecBase = state.entries
+    .filter((e) => e.category === 'focus' && e.startAt >= dayStartMs && e.durationSec > 0)
+    .reduce((sum, e) => sum + e.durationSec, 0)
+  const todayCompletedSessionsBase = state.sessions.filter(
+    (s) => s.startAt >= dayStartMs && s.status === 'completed',
+  ).length
+
+  const s = state.settings
+  return {
+    settings: {
+      theme: s.theme,
+      accent: s.accent,
+      floatingWidgetStyle: s.floatingWidgetStyle,
+      floatingAutoHide: s.floatingAutoHide,
+      focusPresets: s.focusPresets,
+      shortBreakMin: s.shortBreakMin,
+      longBreakMin: s.longBreakMin,
+      longBreakEvery: s.longBreakEvery,
+      breakReminderMin: s.breakReminderMin,
+      dailyFocusGoalMin: s.dailyFocusGoalMin,
+      autoCompleteTaskOnFocus: s.autoCompleteTaskOnFocus,
+      playCompletionSound: s.playCompletionSound,
+      autoStartBreak: s.autoStartBreak,
+      autoPlayAmbientOnFocus: s.autoPlayAmbientOnFocus,
+      autoShowFloatingOnFocus: s.autoShowFloatingOnFocus,
+      scheduleReminderEnabled: s.scheduleReminderEnabled,
+      autoStartScheduleFocus: s.autoStartScheduleFocus,
+      focusGuardEnabled: s.focusGuardEnabled,
+      focusGuardIntervalSec: s.focusGuardIntervalSec,
+      focusGuardRules: s.focusGuardRules,
+      autoEnabled: s.autoEnabled,
+      autoIntervalSec: s.autoIntervalSec,
+      autoMinSec: s.autoMinSec,
+      autoIdlePauseSec: s.autoIdlePauseSec,
+      autoRules: s.autoRules,
+    },
+    tasks: state.tasks
+      .filter((t): t is Task & { id: number } => typeof t.id === 'number')
+      .map((t) => ({ id: t.id, title: t.title, projectId: t.projectId, status: t.status })),
+    projects: state.projects
+      .filter((p): p is Project & { id: number } => typeof p.id === 'number')
+      .map((p) => ({ id: p.id, name: p.name, color: p.color })),
+    events: state.events.map((ev) => ({
+      id: ev.id,
+      title: ev.title,
+      startAt: ev.startAt,
+      endAt: ev.endAt,
+      type: ev.type,
+      color: ev.color,
+      taskId: ev.taskId,
+      projectId: ev.projectId,
+    })),
+    todayBaseDayKey: dayKey,
+    todayFocusSecBase: Math.round(todayFocusSecBase),
+    todayCompletedSessionsBase,
+    syncedThroughSeq: lastIngestedEngineSeq,
+  }
 }
 
 export const useStore = create<State>((set, get) => ({
@@ -399,6 +480,52 @@ export const useStore = create<State>((set, get) => ({
     applyThemeToDom(settings.theme, settings.accent, settings.glassIntensity)
 
     const rowMap = new Map(settingsRows.map((r) => [r.key, r.value]))
+    const api = window.electronAPI
+
+    if (api?.isTauri && api.getEngineSnapshot) {
+      savePersistedFocus(null)
+      savePersistedAuto(null)
+      set({
+        projects,
+        tasks,
+        entries,
+        sessions,
+        events,
+        settings,
+        focus: null,
+        breakTimer: null,
+        autoCurrent: null,
+        autoIdle: false,
+        classifyCorrections: sanitizeCorrections(rowMap.get('classifyCorrections')),
+        dismissedRuleKeys: sanitizeDismissedKeys(rowMap.get('classifyLearnedDismissed')),
+      })
+      try {
+        const pending = (await api.drainEngineCommits?.()) ?? []
+        if (pending.length) {
+          await get().ingestEngineCommits(pending, { silent: true })
+        }
+        const snap = await api.getEngineSnapshot()
+        get().applyEngineSnapshot(snap)
+        await api.syncEngineContext?.(buildEngineContextPayload(get()))
+        if (snap.pendingAction === 'goto-settings') {
+          useUIStore.getState().navigate({ type: 'settings' })
+        } else if (snap.pendingAction === 'toggle-ambient') {
+          try {
+            const on = ambientEngine.toggle()
+            const sceneId = ambientEngine.getLastScene()
+            const label = AMBIENT_SCENES.find((sc) => sc.id === sceneId)?.label ?? '雨声'
+            await api.engineSyncAmbient?.(on, label)
+          } catch {
+            await api.engineSyncAmbient?.(false, '雨声')
+          }
+        }
+      } catch {
+        // ignore transient IPC error during load
+      }
+      set({ loaded: true })
+      return
+    }
+
     const pf = loadPersistedFocus()
     const valid = pf && pf.sessionId && sessions.some((s) => s.id === pf.sessionId && s.status === 'running')
 
@@ -626,6 +753,13 @@ export const useStore = create<State>((set, get) => ({
           ? { mode: 'countdown', plannedMin: opts, taskId: legacyTaskId }
           : opts ?? {}
 
+      const api = window.electronAPI
+      if (api?.isTauri && api.engineStartFocus) {
+        const snap = await api.engineStartFocus(normalized)
+        get().applyEngineSnapshot(snap)
+        return
+      }
+
       const mode: FocusMode = normalized.mode === 'stopwatch' ? 'stopwatch' : 'countdown'
       const defaultMin = get().settings.focusPresets[0] || 25
       const plannedMin = mode === 'stopwatch'
@@ -687,6 +821,11 @@ export const useStore = create<State>((set, get) => ({
   },
 
   pauseFocus: () => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.enginePauseFocus) {
+      void api.enginePauseFocus().then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
     const f = get().focus
     if (!f || f.segmentStartAt === null) return
     const now = Date.now()
@@ -704,6 +843,11 @@ export const useStore = create<State>((set, get) => ({
   },
 
   resumeFocus: () => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineResumeFocus) {
+      void api.engineResumeFocus().then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
     const f = get().focus
     if (!f || f.segmentStartAt !== null) return
     const next: PersistedFocus = { ...f, segmentStartAt: Date.now(), pauseCount: f.pauseCount + 1 }
@@ -712,6 +856,11 @@ export const useStore = create<State>((set, get) => ({
   },
 
   extendFocus: (extraMin) => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineExtendFocus) {
+      void api.engineExtendFocus(extraMin).then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
     const f = get().focus
     if (!f || f.mode === 'stopwatch' || extraMin <= 0) return
     const next: PersistedFocus = { ...f, plannedMin: Math.min(240, f.plannedMin + Math.round(extraMin)) }
@@ -720,6 +869,13 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setFocusNote: (note) => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineSetFocusNote) {
+      const f = get().focus
+      if (f) set({ focus: { ...f, sessionNote: note.slice(0, 200) } })
+      void api.engineSetFocusNote(note).then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
     const f = get().focus
     if (!f) return
     const next: PersistedFocus = { ...f, sessionNote: note.slice(0, 200) }
@@ -736,6 +892,22 @@ export const useStore = create<State>((set, get) => ({
   },
 
   finishFocus: async (status) => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineFinishFocus) {
+      if (finishing) return undefined
+      finishing = true
+      try {
+        const res = await api.engineFinishFocus(status)
+        get().applyEngineSnapshot(res.snapshot)
+        const pending = (await api.drainEngineCommits?.()) ?? []
+        if (pending.length) {
+          await get().ingestEngineCommits(pending)
+        }
+        return res.bookedSec ?? undefined
+      } finally {
+        finishing = false
+      }
+    }
     if (finishing) return undefined
     const f = get().focus
     if (!f) return undefined
@@ -861,6 +1033,12 @@ export const useStore = create<State>((set, get) => ({
   },
 
   cancelFocus: async () => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineCancelFocus) {
+      const snap = await api.engineCancelFocus()
+      get().applyEngineSnapshot(snap)
+      return
+    }
     const f = get().focus
     if (!f) return
     savePersistedFocus(null)
@@ -882,6 +1060,11 @@ export const useStore = create<State>((set, get) => ({
   },
 
   startBreak: (kind) => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineStartBreak) {
+      void api.engineStartBreak(kind).then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
     if (get().autoCurrent) void get().flushAuto()
     const { shortBreakMin, longBreakMin } = get().settings
     set({
@@ -903,11 +1086,26 @@ export const useStore = create<State>((set, get) => ({
     set({ breakTimer: { ...b, elapsedSec } })
   },
 
-  skipBreak: () => set({ breakTimer: null }),
-  dismissCompletedBanner: () => set({ completedBanner: null }),
+  skipBreak: () => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineSkipBreak) {
+      void api.engineSkipBreak().then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
+    set({ breakTimer: null })
+  },
+  dismissCompletedBanner: () => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineDismissBanner) {
+      void api.engineDismissBanner().then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
+    set({ completedBanner: null })
+  },
 
   // ---------- 自动活动追踪（含空闲 AFK 检测） ----------
   flushAuto: async () => {
+    if (window.electronAPI?.isTauri) return
     const seg = get().autoCurrent
     if (!seg) return
     savePersistedAuto(null)
@@ -932,6 +1130,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   flushFocusAppSegment: () => {
+    if (window.electronAPI?.isTauri) return
     const f = get().focus
     if (!f || !f.activeAppSegment) return
     const appUsage = closeActiveAppSegment(f.appUsage, f.activeAppSegment, Date.now())
@@ -1202,6 +1401,95 @@ export const useStore = create<State>((set, get) => ({
 
   resetAllData: async () => {
     await repo.clearAllData()
+    if (window.electronAPI?.isTauri) {
+      ingestedSeqs.clear()
+      lastIngestedEngineSeq = 0
+      await window.electronAPI.engineResetRuntime?.()
+    }
     await get().loadAll()
+  },
+
+  applyEngineSnapshot: (snap) => {
+    set({
+      focus: snap.focus,
+      breakTimer: snap.breakTimer,
+      autoCurrent: snap.autoCurrent,
+      autoIdle: snap.autoIdle,
+      completedBanner: snap.completedBanner,
+    })
+    const ui = useUIStore.getState()
+    const nextHit = snap.focusGuardLastHit ?? null
+    if (ui.focusGuardLastHit !== nextHit) {
+      ui.setFocusGuardLastHit(nextHit)
+    }
+    const nextDue = snap.dueEventPrompt ?? null
+    if ((ui.dueEventPrompt?.key ?? null) !== (nextDue?.key ?? null)) {
+      ui.setDueEventPrompt(nextDue)
+    }
+  },
+
+  ingestEngineCommits: async (commits, opts) => {
+    if (!commits.length) return
+    const silent = opts?.silent === true
+    const run = async () => {
+      const api = window.electronAPI
+      let maxSeq = 0
+      let changedTodayBase = false
+      for (const commit of commits) {
+        if (commit.seq > maxSeq) maxSeq = commit.seq
+        if (ingestedSeqs.has(commit.seq)) continue
+
+        if (commit.kind === 'focus_finish') {
+          const sessionId = (await repo.addSession(commit.session)) as number
+          set((s) => ({ sessions: [...s.sessions, { ...commit.session, id: sessionId }] }))
+
+          if (commit.entry) {
+            const entryId = (await repo.addEntry(commit.entry)) as number
+            set((s) => ({ entries: [...s.entries, { ...commit.entry!, id: entryId }] }))
+          }
+
+          if (commit.completeTaskId !== undefined) {
+            await get().completeTask(commit.completeTaskId)
+          }
+          if (!silent && commit.stopAmbient && ambientEngine.isPlaying()) {
+            ambientEngine.stop()
+          }
+          if (!silent && commit.playChime) {
+            playCompletionChime('focus')
+          }
+          changedTodayBase = true
+        } else if (commit.kind === 'auto_entry') {
+          const entryId = (await repo.addEntry(commit.entry)) as number
+          set((s) => ({ entries: [...s.entries, { ...commit.entry, id: entryId }] }))
+        } else if (commit.kind === 'setting_patch') {
+          const patch: Partial<AppSettings> = {}
+          if (commit.floatingWidgetStyle !== undefined) {
+            patch.floatingWidgetStyle = commit.floatingWidgetStyle
+            await repo.setSetting('floatingWidgetStyle', commit.floatingWidgetStyle)
+          }
+          if (commit.floatingAutoHide !== undefined) {
+            patch.floatingAutoHide = commit.floatingAutoHide
+            await repo.setSetting('floatingAutoHide', commit.floatingAutoHide)
+          }
+          if (Object.keys(patch).length > 0) {
+            set((s) => ({ settings: { ...s.settings, ...patch } }))
+          }
+        }
+
+        ingestedSeqs.add(commit.seq)
+        if (commit.seq > lastIngestedEngineSeq) {
+          lastIngestedEngineSeq = commit.seq
+        }
+      }
+
+      if (api?.isTauri && maxSeq > 0) {
+        if (changedTodayBase) {
+          await api.syncEngineContext?.(buildEngineContextPayload(get()))
+        }
+        await api.ackEngineCommits?.(maxSeq)
+      }
+    }
+    ingestChain = ingestChain.then(run, run)
+    await ingestChain
   },
 }))

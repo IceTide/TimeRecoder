@@ -1,7 +1,18 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import type { FloatingCommand, FloatingStatePayload, SystemPowerEvent, TrayStatePayload } from '../types'
+import type {
+  EngineCommit,
+  EngineContextPayload,
+  EngineEvent,
+  EngineFinishResult,
+  EngineSnapshot,
+  EngineStartFocusOptions,
+  FloatingCommand,
+  FloatingStatePayload,
+  SystemPowerEvent,
+  TrayStatePayload,
+} from '../types'
 
 function subscribe<T>(event: string, handler: (payload: T) => void): () => void {
   let cancelled = false
@@ -114,5 +125,29 @@ export function initDesktopBridge(): void {
     windowClose: () => {
       void invoke('main_close')
     },
+    syncEngineContext: (ctx: EngineContextPayload) => invoke<void>('sync_engine_context', { ctx }),
+    getEngineSnapshot: () => invoke<EngineSnapshot>('get_engine_snapshot'),
+    drainEngineCommits: () => invoke<EngineCommit[]>('drain_engine_commits'),
+    ackEngineCommits: (upToSeq: number) => invoke<void>('ack_engine_commits', { upToSeq }),
+    engineStartFocus: (opts: EngineStartFocusOptions) =>
+      invoke<EngineSnapshot>('engine_start_focus', { opts }),
+    enginePauseFocus: () => invoke<EngineSnapshot>('engine_pause_focus'),
+    engineResumeFocus: () => invoke<EngineSnapshot>('engine_resume_focus'),
+    engineExtendFocus: (extraMin: number) => invoke<EngineSnapshot>('engine_extend_focus', { extraMin }),
+    engineSetFocusNote: (note: string) => invoke<EngineSnapshot>('engine_set_focus_note', { note }),
+    engineFinishFocus: (status: 'completed' | 'aborted') =>
+      invoke<EngineFinishResult>('engine_finish_focus', { status }),
+    engineCancelFocus: () => invoke<EngineSnapshot>('engine_cancel_focus'),
+    engineStartBreak: (kind: 'short' | 'long') => invoke<EngineSnapshot>('engine_start_break', { kind }),
+    engineSkipBreak: () => invoke<EngineSnapshot>('engine_skip_break'),
+    engineDismissBanner: () => invoke<EngineSnapshot>('engine_dismiss_banner'),
+    engineSnoozeSchedule: (key: string, minutes: number) =>
+      invoke<void>('engine_snooze_schedule', { key, minutes }),
+    engineSyncAmbient: (playing: boolean, sceneLabel: string) =>
+      invoke<void>('engine_sync_ambient', { playing, sceneLabel }),
+    engineResetRuntime: () => invoke<void>('engine_reset_runtime'),
+    onEngineState: (handler) => subscribe<EngineSnapshot>('engine-state', handler),
+    onEngineCommit: (handler) => subscribe<EngineCommit[]>('engine-commit', handler),
+    onEngineEvent: (handler) => subscribe<EngineEvent>('engine-event', handler),
   }
 }

@@ -223,6 +223,7 @@ pub fn sync_hover_watcher(app: &AppHandle, seed_from_halo: bool) {
 }
 
 pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<()> {
+    crate::engine::refresh_floating_cache(app);
     if let Some(win) = app.get_webview_window(FLOATING_LABEL) {
         if inactive {
             #[cfg(windows)]

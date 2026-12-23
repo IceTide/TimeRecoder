@@ -1,3 +1,4 @@
+use crate::engine::{self, EngineCommit, EngineContext, EngineSnapshot, FinishFocusResult, StartFocusOptions};
 use crate::floating::{self, FloatingRuntime, FLOATING_LABEL};
 use crate::tray::{self, TrayStatePayload};
 use crate::win_monitor;
@@ -6,7 +7,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
@@ -26,6 +27,9 @@ pub struct AppState {
     pub saved_normal_bounds: Mutex<Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>>,
     pub is_quitting: Arc<AtomicBool>,
     pub quit_confirmed: Arc<AtomicBool>,
+    pub ambient_playing: Arc<AtomicBool>,
+    pub main_hide_gen: Arc<AtomicU64>,
+    pub pending_app_action: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -62,31 +66,89 @@ impl AppState {
             saved_normal_bounds: Mutex::new(None),
             is_quitting: Arc::new(AtomicBool::new(false)),
             quit_confirmed: Arc::new(AtomicBool::new(false)),
+            ambient_playing: Arc::new(AtomicBool::new(false)),
+            main_hide_gen: Arc::new(AtomicU64::new(0)),
+            pending_app_action: Mutex::new(None),
         }
     }
 }
 
-pub fn show_main_window(app: &AppHandle) {
+pub fn hide_or_destroy_main(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    persist_main_bounds(app);
+    let state = app.state::<AppState>();
+    {
+        let mut mini = state.mini_mode.lock().unwrap();
+        if *mini {
+            *mini = false;
+            state.saved_normal_bounds.lock().unwrap().take();
+        }
+    }
+    let _ = win.hide();
+    let _ = app.emit_to("main", "window-visibility", false);
+
+    if state.ambient_playing.load(Ordering::Relaxed) {
+        return;
+    }
+
+    let gen = state.main_hide_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let app_bg = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        let app_mt = app_bg.clone();
+        let _ = app_bg.run_on_main_thread(move || {
+            let st = app_mt.state::<AppState>();
+            if st.main_hide_gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if st.ambient_playing.load(Ordering::Relaxed) || st.is_quitting.load(Ordering::Relaxed)
+            {
+                return;
+            }
+            if let Some(w) = app_mt.get_webview_window("main") {
+                if !w.is_visible().unwrap_or(true) {
+                    let _ = w.destroy();
+                }
+            }
+        });
+    });
+}
+
+pub fn show_main_window_with_action(app: &AppHandle, action: Option<&str>) {
+    let state = app.state::<AppState>();
+    state.main_hide_gen.fetch_add(1, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
         let _ = app.emit_to("main", "window-visibility", true);
+        if let Some(act) = action {
+            let _ = app.emit_to("main", "app-action", act);
+        }
+    } else {
+        if let Some(act) = action {
+            *state.pending_app_action.lock().unwrap() = Some(act.to_string());
+        }
+        let _ = crate::create_main_window(app, true);
     }
 }
 
+pub fn show_main_window(app: &AppHandle) {
+    show_main_window_with_action(app, None);
+}
+
 pub fn toggle_main_window(app: &AppHandle) {
-    let Some(win) = app.get_webview_window("main") else {
-        return;
-    };
-    let visible = win.is_visible().unwrap_or(false);
-    let minimized = win.is_minimized().unwrap_or(false);
-    if visible && !minimized {
-        let _ = win.hide();
-        let _ = app.emit_to("main", "window-visibility", false);
-    } else {
-        show_main_window(app);
+    if let Some(win) = app.get_webview_window("main") {
+        let visible = win.is_visible().unwrap_or(false);
+        let minimized = win.is_minimized().unwrap_or(false);
+        if visible && !minimized {
+            hide_or_destroy_main(app);
+            return;
+        }
     }
+    show_main_window(app);
 }
 
 pub fn persist_main_bounds(app: &AppHandle) {
@@ -123,7 +185,8 @@ pub fn begin_graceful_quit(app: &AppHandle) {
     if let Some(fw) = app.get_webview_window(FLOATING_LABEL) {
         floating::persist_floating_bounds(app, &fw);
     }
-    if state.quit_confirmed.load(Ordering::Relaxed) {
+    engine::prepare_shutdown(app);
+    if state.quit_confirmed.load(Ordering::Relaxed) || app.get_webview_window("main").is_none() {
         app.exit(0);
         return;
     }
@@ -131,7 +194,7 @@ pub fn begin_graceful_quit(app: &AppHandle) {
     let app_fb = app.clone();
     let confirmed = state.quit_confirmed.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(2000));
+        std::thread::sleep(Duration::from_millis(1500));
         if !confirmed.swap(true, Ordering::Relaxed) {
             app_fb.exit(0);
         }
@@ -145,17 +208,16 @@ pub fn handle_tray_menu_event(app: &AppHandle, id: &str) {
             floating::toggle_floating(app, None, false);
         }
         "start-focus" => {
-            let _ = app.emit_to("main", "app-action", "start-focus");
+            engine::start_focus_default(app);
         }
         "pause-resume" => {
-            let _ = app.emit_to("main", "app-action", "pause-resume-focus");
+            engine::toggle_pause_resume(app);
         }
         "finish-focus" => {
-            let _ = app.emit_to("main", "app-action", "finish-focus");
+            let _ = engine::finish_focus(app, "aborted");
         }
         "settings" => {
-            show_main_window(app);
-            let _ = app.emit_to("main", "app-action", "goto-settings");
+            show_main_window_with_action(app, Some("goto-settings"));
         }
         "quit" => begin_graceful_quit(app),
         _ => {}
@@ -298,33 +360,71 @@ pub fn get_floating_state(state: State<AppState>) -> Value {
 #[tauri::command]
 pub fn send_floating_command(app: AppHandle, state: State<AppState>, cmd: Value) {
     let cmd_type = cmd.get("type").and_then(|v| v.as_str()).unwrap_or("");
-    if cmd_type == "show-main" {
-        show_main_window(&app);
-        return;
-    }
-    if cmd_type == "close-floating" {
-        floating::toggle_floating(&app, Some(false), false);
-        return;
-    }
-    if cmd_type == "set-auto-hide" {
-        let enabled = cmd
-            .get("enabled")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let prev = {
-            let mut last = state.last_floating_state.lock().unwrap();
-            let p = last
-                .get("autoHideOnHover")
+    match cmd_type {
+        "show-main" => show_main_window(&app),
+        "close-floating" => {
+            floating::toggle_floating(&app, Some(false), false);
+        }
+        "start" => {
+            let planned_min = cmd.get("plannedMin").and_then(|v| v.as_i64());
+            let task_id = cmd.get("taskId").and_then(|v| v.as_i64());
+            let project_id = cmd.get("projectId").and_then(|v| v.as_i64());
+            let custom_label = cmd.get("label").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let _ = engine::start_focus(
+                &app,
+                StartFocusOptions {
+                    mode: Some("countdown".to_string()),
+                    planned_min,
+                    task_id,
+                    project_id,
+                    custom_label,
+                },
+            );
+        }
+        "start-break" => {
+            let kind = cmd.get("kind").and_then(|v| v.as_str()).unwrap_or("short");
+            let _ = engine::start_break(&app, kind);
+        }
+        "pause" => {
+            let _ = engine::pause_focus(&app);
+        }
+        "resume" => {
+            let _ = engine::resume_focus(&app);
+        }
+        "extend" => {
+            let minutes = cmd.get("minutes").and_then(|v| v.as_i64()).unwrap_or(5);
+            let _ = engine::extend_focus(&app, minutes);
+        }
+        "finish" => {
+            let _ = engine::finish_focus(&app, "aborted");
+        }
+        "skip-break" => {
+            let _ = engine::skip_break(&app);
+        }
+        "set-style" => {
+            let style = cmd.get("style").and_then(|v| v.as_str()).unwrap_or("timer");
+            engine::set_floating_style(&app, style.to_string());
+        }
+        "set-auto-hide" => {
+            let enabled = cmd
+                .get("enabled")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            if let Some(obj) = last.as_object_mut() {
-                obj.insert("autoHideOnHover".to_string(), Value::Bool(enabled));
+            engine::set_floating_auto_hide(&app, enabled);
+        }
+        "toggle-ambient" => {
+            if app.get_webview_window("main").is_some() {
+                let _ = app.emit_to("main", "floating-action", cmd);
+            } else {
+                state.main_hide_gen.fetch_add(1, Ordering::SeqCst);
+                *state.pending_app_action.lock().unwrap() = Some("toggle-ambient".to_string());
+                let _ = crate::create_main_window(&app, false);
             }
-            p
-        };
-        floating::sync_hover_watcher(&app, !prev && enabled);
+        }
+        _ => {
+            let _ = app.emit_to("main", "floating-action", cmd);
+        }
     }
-    let _ = app.emit_to("main", "floating-action", cmd);
 }
 
 #[tauri::command]
@@ -527,9 +627,104 @@ pub fn main_toggle_maximize(app: AppHandle) {
 
 #[tauri::command]
 pub fn main_close(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        persist_main_bounds(&app);
-        let _ = win.hide();
-        let _ = app.emit_to("main", "window-visibility", false);
+    hide_or_destroy_main(&app);
+}
+
+#[tauri::command]
+pub fn sync_engine_context(app: AppHandle, ctx: EngineContext) {
+    engine::sync_context(&app, ctx);
+}
+
+#[tauri::command]
+pub fn get_engine_snapshot(app: AppHandle, state: State<AppState>) -> EngineSnapshot {
+    let pending = state.pending_app_action.lock().unwrap().take();
+    engine::snapshot(&app, pending)
+}
+
+#[tauri::command]
+pub fn drain_engine_commits(app: AppHandle) -> Vec<EngineCommit> {
+    engine::drain_commits(&app)
+}
+
+#[tauri::command]
+pub fn ack_engine_commits(app: AppHandle, up_to_seq: u64) {
+    engine::ack_commits(&app, up_to_seq);
+}
+
+#[tauri::command]
+pub fn engine_start_focus(app: AppHandle, opts: StartFocusOptions) -> EngineSnapshot {
+    engine::start_focus(&app, opts)
+}
+
+#[tauri::command]
+pub fn engine_pause_focus(app: AppHandle) -> EngineSnapshot {
+    engine::pause_focus(&app)
+}
+
+#[tauri::command]
+pub fn engine_resume_focus(app: AppHandle) -> EngineSnapshot {
+    engine::resume_focus(&app)
+}
+
+#[tauri::command]
+pub fn engine_extend_focus(app: AppHandle, extra_min: i64) -> EngineSnapshot {
+    engine::extend_focus(&app, extra_min)
+}
+
+#[tauri::command]
+pub fn engine_set_focus_note(app: AppHandle, note: String) -> EngineSnapshot {
+    engine::set_focus_note(&app, note)
+}
+
+#[tauri::command]
+pub fn engine_finish_focus(app: AppHandle, status: String) -> FinishFocusResult {
+    engine::finish_focus(&app, &status)
+}
+
+#[tauri::command]
+pub fn engine_cancel_focus(app: AppHandle) -> EngineSnapshot {
+    engine::cancel_focus(&app)
+}
+
+#[tauri::command]
+pub fn engine_start_break(app: AppHandle, kind: String) -> EngineSnapshot {
+    engine::start_break(&app, &kind)
+}
+
+#[tauri::command]
+pub fn engine_skip_break(app: AppHandle) -> EngineSnapshot {
+    engine::skip_break(&app)
+}
+
+#[tauri::command]
+pub fn engine_dismiss_banner(app: AppHandle) -> EngineSnapshot {
+    engine::dismiss_banner(&app)
+}
+
+#[tauri::command]
+pub fn engine_snooze_schedule(app: AppHandle, key: String, minutes: i64) {
+    engine::snooze_schedule(&app, key, minutes);
+}
+
+#[tauri::command]
+pub fn engine_sync_ambient(
+    app: AppHandle,
+    state: State<AppState>,
+    playing: bool,
+    scene_label: String,
+) {
+    state.ambient_playing.store(playing, Ordering::Relaxed);
+    engine::set_ambient_state(&app, playing, scene_label);
+    if !playing {
+        if let Some(win) = app.get_webview_window("main") {
+            if !win.is_visible().unwrap_or(true) {
+                hide_or_destroy_main(&app);
+            }
+        }
     }
+}
+
+#[tauri::command]
+pub fn engine_reset_runtime(app: AppHandle) {
+    engine::reset_runtime(&app);
 }

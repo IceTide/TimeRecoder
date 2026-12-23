@@ -145,6 +145,12 @@ mod imp {
         };
         if let Some(name) = evt {
             if let Some(app) = POWER_APP.get() {
+                if name == "suspend" || name == "lock-screen" {
+                    let app_flush = app.clone();
+                    std::thread::spawn(move || {
+                        crate::engine::flush_for_power_event(&app_flush);
+                    });
+                }
                 let _ = app.emit_to("main", "system-power", name);
             }
         }
