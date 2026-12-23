@@ -1,25 +1,29 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import ErrorBoundary from './components/ErrorBoundary'
 import AmbientCanvas from './components/AmbientCanvas'
 import SpatialBar from './components/SpatialBar'
-import MiniFocusBar from './components/MiniFocusBar'
-import FloatingWidget, { StandaloneFloatingWidget } from './components/FloatingWidget'
-import ProjectModal from './components/ProjectModal'
-import CommandPalette from './components/CommandPalette'
-import ShortcutsModal from './components/ShortcutsModal'
 import ToastContainer from './components/ToastContainer'
 import FocusPage from './pages/FocusPage'
-import SchedulePage from './pages/SchedulePage'
-import TodoPage from './pages/TodoPage'
-import AnalyticsPage from './pages/AnalyticsPage'
-import ProjectDetailPage from './pages/ProjectDetailPage'
-import SettingsPage from './pages/SettingsPage'
 import { useGlobalTimers } from './hooks/useGlobalTimers'
 import { useFocusGuard } from './hooks/useFocusGuard'
 import { useObsidianAutoWrite } from './hooks/useObsidianLog'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useStore } from './store/useStore'
 import { useUIStore } from './store/useUIStore'
+
+const SchedulePage = lazy(() => import('./pages/SchedulePage'))
+const TodoPage = lazy(() => import('./pages/TodoPage'))
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'))
+const ProjectDetailPage = lazy(() => import('./pages/ProjectDetailPage'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage'))
+const MiniFocusBar = lazy(() => import('./components/MiniFocusBar'))
+const FloatingWidget = lazy(() => import('./components/FloatingWidget'))
+const StandaloneFloatingWidget = lazy(() =>
+  import('./components/FloatingShell').then((m) => ({ default: m.StandaloneFloatingWidget })),
+)
+const ProjectModal = lazy(() => import('./components/ProjectModal'))
+const CommandPalette = lazy(() => import('./components/CommandPalette'))
+const ShortcutsModal = lazy(() => import('./components/ShortcutsModal'))
 
 const isFloatingWindow =
   typeof window !== 'undefined' &&
@@ -30,6 +34,10 @@ function AppContent() {
   const loaded = useStore((s) => s.loaded)
   const route = useUIStore((s) => s.route)
   const miniMode = useUIStore((s) => s.miniMode)
+  const floatingPreviewOpen = useUIStore((s) => s.floatingPreviewOpen)
+  const editingProjectId = useUIStore((s) => s.editingProjectId)
+  const commandPaletteOpen = useUIStore((s) => s.commandPaletteOpen)
+  const shortcutsOpen = useUIStore((s) => s.shortcutsOpen)
 
   useEffect(() => {
     const plat = window.electronAPI?.platform
@@ -58,7 +66,9 @@ function AppContent() {
     return (
       <>
         <AmbientCanvas />
-        <MiniFocusBar />
+        <Suspense fallback={null}>
+          <MiniFocusBar />
+        </Suspense>
         <ToastContainer />
       </>
     )
@@ -74,18 +84,22 @@ function AppContent() {
         <SpatialBar />
         <main className={`page-scroll ${isSpatialFocus ? 'focus-scroll' : ''}`}>
           <div key={route.type} className="page-transition">
-            {route.type === 'focus' && <FocusPage />}
-            {route.type === 'schedule' && <SchedulePage />}
-            {route.type === 'todo' && <TodoPage />}
-            {route.type === 'analytics' && <AnalyticsPage />}
-            {route.type === 'project' && <ProjectDetailPage projectId={route.id} />}
-            {route.type === 'settings' && <SettingsPage />}
+            <Suspense fallback={null}>
+              {route.type === 'focus' && <FocusPage />}
+              {route.type === 'schedule' && <SchedulePage />}
+              {route.type === 'todo' && <TodoPage />}
+              {route.type === 'analytics' && <AnalyticsPage />}
+              {route.type === 'project' && <ProjectDetailPage projectId={route.id} />}
+              {route.type === 'settings' && <SettingsPage />}
+            </Suspense>
           </div>
         </main>
-        <FloatingWidget />
-        <ProjectModal />
-        <CommandPalette />
-        <ShortcutsModal />
+        <Suspense fallback={null}>
+          {floatingPreviewOpen && <FloatingWidget />}
+          {editingProjectId !== null && <ProjectModal />}
+          {commandPaletteOpen && <CommandPalette />}
+          {shortcutsOpen && <ShortcutsModal />}
+        </Suspense>
         <ToastContainer />
       </div>
     </>
@@ -94,7 +108,11 @@ function AppContent() {
 
 export default function App() {
   if (isFloatingWindow) {
-    return <StandaloneFloatingWidget />
+    return (
+      <Suspense fallback={null}>
+        <StandaloneFloatingWidget />
+      </Suspense>
+    )
   }
   return (
     <ErrorBoundary>

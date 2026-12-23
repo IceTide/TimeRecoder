@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import {
   Activity, CalendarDays, CheckCircle2, Clock, Coffee, Layers, ListTodo, Pause,
@@ -92,8 +92,18 @@ export default function FocusPage() {
   }, [])
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 15_000)
-    return () => window.clearInterval(id)
+    const tick = () => {
+      if (!document.hidden) setNowMs(Date.now())
+    }
+    const onVis = () => {
+      if (!document.hidden) setNowMs(Date.now())
+    }
+    const id = window.setInterval(tick, 15_000)
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', onVis)
+    }
   }, [])
 
   useEffect(() => {
@@ -280,20 +290,23 @@ export default function FocusPage() {
     showToast(mode === 'stopwatch' ? '自由正计时已开始' : `已开始 ${effectivePlannedMin} 分钟专注`, { variant: 'success' })
   }
 
+  const spaceHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {})
+  spaceHandlerRef.current = (e: KeyboardEvent) => {
+    if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+    const el = e.target as HTMLElement | null
+    if (el && (['input', 'textarea', 'select', 'button'].includes(el.tagName.toLowerCase()) || el.isContentEditable)) return
+    if (breakTimer) return
+    e.preventDefault()
+    if (!focus) void handleStart()
+    else if (focus.segmentStartAt === null) resumeFocus()
+    else pauseFocus()
+  }
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
-      const el = e.target as HTMLElement | null
-      if (el && (['input', 'textarea', 'select', 'button'].includes(el.tagName.toLowerCase()) || el.isContentEditable)) return
-      if (breakTimer) return
-      e.preventDefault()
-      if (!focus) void handleStart()
-      else if (focus.segmentStartAt === null) resumeFocus()
-      else pauseFocus()
-    }
+    const onKey = (e: KeyboardEvent) => spaceHandlerRef.current(e)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  })
+  }, [])
 
   const handleFinish = async (status: 'completed' | 'aborted') => {
     const sec = await finishFocus(status)

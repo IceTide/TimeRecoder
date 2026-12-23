@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store/useStore'
 
 interface Props {
@@ -80,6 +80,29 @@ export default function FocusDial({
   const runningRef = useRef(!!running)
   runningRef.current = !!running
 
+  const [windowVisible, setWindowVisible] = useState(() => !document.hidden)
+  const [windowFocused, setWindowFocused] = useState(() =>
+    typeof document !== 'undefined' ? document.hasFocus() : true,
+  )
+
+  useEffect(() => {
+    const syncVisibility = () => setWindowVisible(!document.hidden)
+    const onFocus = () => setWindowFocused(true)
+    const onBlur = () => setWindowFocused(false)
+    document.addEventListener('visibilitychange', syncVisibility)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
+    const offElectronVis = window.electronAPI?.onWindowVisibility?.((vis) => {
+      setWindowVisible(vis)
+    })
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility)
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
+      offElectronVis?.()
+    }
+  }, [])
+
   const size = diameter ?? 292
   const cx = size / 2
   const cy = size / 2
@@ -93,7 +116,7 @@ export default function FocusDial({
   const paletteKey = isBreak ? 'emerald' : accent
   const [arcStart, arcMid, arcEnd] = (ARC_PALETTES[paletteKey] ?? ARC_PALETTES.indigo)[isLight ? 'light' : 'dark']
 
-  // 28 orbital micro-dust particles drifting along the outer bezel
+  // 28 orbital micro-dust particles drifting along the outer bezel (~30fps, paused when hidden/unfocused)
   useEffect(() => {
     if (!enableParticles) return
     const stage = stageRef.current
@@ -102,8 +125,14 @@ export default function FocusDial({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
+    if (!windowVisible) {
+      canvas.width = 0
+      canvas.height = 0
+      return
+    }
+
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
     const pad = 28
     const cSize = size + pad * 2
     const ocx = cSize / 2
@@ -124,7 +153,7 @@ export default function FocusDial({
     const particles: OrbitDust[] = Array.from({ length: 28 }, (_, i) => ({
       angle: (i / 28) * Math.PI * 2 + Math.random() * 0.14,
       radiusOffset: (Math.random() - 0.5) * 14,
-      speed: (0.0022 + Math.random() * 0.0026) * (i % 3 === 0 ? -1 : 1),
+      speed: (0.0044 + Math.random() * 0.005) * (i % 3 === 0 ? -1 : 1),
       size: 0.75 + Math.random() * 0.9,
       alpha: isLight ? 0.18 + Math.random() * 0.22 : 0.24 + Math.random() * 0.34,
       tone: tones[i % tones.length],
@@ -133,18 +162,9 @@ export default function FocusDial({
     }))
 
     const pointer = { x: -9999, y: -9999, active: false }
-    const onMove = (e: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect()
-      pointer.x = e.clientX - rect.left
-      pointer.y = e.clientY - rect.top
-      pointer.active = true
-    }
-    const onLeave = () => { pointer.active = false }
-
-    stage.addEventListener('pointermove', onMove, { passive: true })
-    stage.addEventListener('pointerleave', onLeave)
-
     let rafId = 0
+    let lastDrawAt = 0
+
     const draw = () => {
       ctx.clearRect(0, 0, cSize, cSize)
       const speedMul = runningRef.current ? 1 : 0.45
@@ -169,8 +189,8 @@ export default function FocusDial({
             boost = k * 0.38
           }
         }
-        p.pushX += (tx - p.pushX) * 0.12
-        p.pushY += (ty - p.pushY) * 0.12
+        p.pushX += (tx - p.pushX) * 0.16
+        p.pushY += (ty - p.pushY) * 0.16
 
         const a = Math.min(isLight ? 0.65 : 0.85, p.alpha + boost)
         ctx.fillStyle = `rgba(${colors[p.tone]}, ${a.toFixed(3)})`
@@ -180,23 +200,73 @@ export default function FocusDial({
       }
     }
 
-    const loop = () => {
-      if (!document.hidden) draw()
-      if (!reduced) rafId = window.requestAnimationFrame(loop)
+    draw()
+    if (!windowFocused || reduced) return
+
+    const onMove = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect()
+      pointer.x = e.clientX - rect.left
+      pointer.y = e.clientY - rect.top
+      pointer.active = true
+    }
+    const onLeave = () => { pointer.active = false }
+
+    const loop = (now: number) => {
+      if (now - lastDrawAt >= 33) {
+        lastDrawAt = now
+        draw()
+      }
+      rafId = window.requestAnimationFrame(loop)
     }
 
-    draw()
-    if (!reduced) rafId = window.requestAnimationFrame(loop)
+    stage.addEventListener('pointermove', onMove, { passive: true })
+    stage.addEventListener('pointerleave', onLeave)
+    rafId = window.requestAnimationFrame(loop)
 
     return () => {
       window.cancelAnimationFrame(rafId)
       stage.removeEventListener('pointermove', onMove)
       stage.removeEventListener('pointerleave', onLeave)
     }
-  }, [size, outerRimR, isLight, enableParticles])
+  }, [size, outerRimR, isLight, enableParticles, windowVisible, windowFocused])
 
   const filledTicks = Math.floor((clampedPct / 100) * TICKS)
   const progD = isActiveArc ? arcPath(cx, cy, ringR, START_DEG, endDeg) : ''
+
+  const tickNodes = useMemo(
+    () => (
+      <g>
+        {Array.from({ length: TICKS }, (_, i) => {
+          const deg = START_DEG + (i / TICKS) * SWEEP_DEG
+          const cardinal = i % 15 === 0
+          const major = i % 5 === 0
+          const rOut = ringR - 8
+          const rIn = cardinal ? rOut - 9.5 : major ? rOut - 6.5 : rOut - 3
+          const [x1, y1] = polar(cx, cy, rIn, deg)
+          const [x2, y2] = polar(cx, cy, rOut, deg)
+          const lit = isActiveArc && i <= filledTicks
+          const stroke = lit
+            ? (i === filledTicks ? arcEnd : arcMid)
+            : isLight
+              ? cardinal ? 'rgba(0, 0, 0, 0.44)' : major ? 'rgba(0, 0, 0, 0.22)' : 'rgba(0, 0, 0, 0.08)'
+              : cardinal ? 'rgba(255, 255, 255, 0.54)' : major ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.10)'
+          return (
+            <line
+              key={i}
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke={stroke}
+              strokeWidth={cardinal ? 1.75 : major ? 1.25 : 0.8}
+              strokeLinecap="round"
+            />
+          )
+        })}
+      </g>
+    ),
+    [cx, cy, ringR, isLight, filledTicks, isActiveArc, arcMid, arcEnd],
+  )
 
   const [beadX, beadY] = polar(cx, cy, ringR, isActiveArc ? endDeg : START_DEG)
 
@@ -243,37 +313,7 @@ export default function FocusDial({
         />
 
         {/* 60 道对称精密刻度（4 道四分主刻度 + 8 道小时刻度 + 48 道微刻度，从正 12 点起） */}
-        {Array.from({ length: TICKS }, (_, i) => {
-          const deg = START_DEG + (i / TICKS) * SWEEP_DEG
-          const cardinal = i % 15 === 0
-          const major = i % 5 === 0
-          const rOut = ringR - 8
-          const rIn = cardinal
-            ? rOut - 9.5
-            : major
-              ? rOut - 6.5
-              : rOut - 3
-          const [x1, y1] = polar(cx, cy, rIn, deg)
-          const [x2, y2] = polar(cx, cy, rOut, deg)
-          const lit = isActiveArc && i <= filledTicks
-          const stroke = lit
-            ? (i === filledTicks ? arcEnd : arcMid)
-            : isLight
-              ? cardinal ? 'rgba(0, 0, 0, 0.44)' : major ? 'rgba(0, 0, 0, 0.22)' : 'rgba(0, 0, 0, 0.08)'
-              : cardinal ? 'rgba(255, 255, 255, 0.54)' : major ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.10)'
-          return (
-            <line
-              key={i}
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
-              stroke={stroke}
-              strokeWidth={cardinal ? 1.75 : major ? 1.25 : 0.8}
-              strokeLinecap="round"
-            />
-          )
-        })}
+        {tickNodes}
 
         {/* 完整 360° 柔和表盘底轨 */}
         <circle

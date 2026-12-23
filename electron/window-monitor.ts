@@ -1,4 +1,6 @@
 import { spawn, type ChildProcessByStdio } from 'child_process'
+import { existsSync } from 'fs'
+import * as path from 'path'
 import type { Readable, Writable } from 'stream'
 import * as readline from 'readline'
 
@@ -9,6 +11,7 @@ export interface ActiveWindowInfo {
 }
 
 const EMPTY_INFO: ActiveWindowInfo = { app: '', title: '', idleSec: 0 }
+const IDLE_TEARDOWN_MS = 3 * 60 * 1000
 
 /**
  * 常驻 PowerShell 脚本：只编译一次 Win32 P/Invoke，后续每次收到 QUERY 即返回一行
@@ -82,12 +85,14 @@ export class WindowMonitor {
   private disposed = false
   private restartAttempts = 0
   private nextRestartAt = 0
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
 
   /** 串行查询当前前台窗口及系统空闲秒数 */
   public query(): Promise<ActiveWindowInfo> {
     if (this.disposed || process.platform !== 'win32') {
       return Promise.resolve({ ...EMPTY_INFO })
     }
+    this.resetIdleTimer()
     if (!this.ensureProcess()) {
       return Promise.resolve({ ...EMPTY_INFO })
     }
@@ -117,6 +122,7 @@ export class WindowMonitor {
 
   public dispose(): void {
     this.disposed = true
+    this.clearIdleTimer()
     this.flushQueue()
     try {
       this.proc?.stdin.write('EXIT\n')
@@ -126,20 +132,62 @@ export class WindowMonitor {
     this.teardownProcess()
   }
 
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = null
+    }
+  }
+
+  private resetIdleTimer(): void {
+    this.clearIdleTimer()
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      if (this.queue.length > 0 || !this.proc) return
+      try {
+        this.proc.stdin.write('EXIT\n')
+      } catch {
+        // 忽略已关闭管道
+      }
+      this.teardownProcess()
+    }, IDLE_TEARDOWN_MS)
+  }
+
+  private findNativeHelper(): string | null {
+    const candidates = [
+      process.resourcesPath ? path.join(process.resourcesPath, 'win-monitor.exe') : '',
+      path.join(__dirname, 'win-monitor.exe'),
+    ].filter(Boolean)
+    return candidates.find((p) => existsSync(p)) ?? null
+  }
+
   private ensureProcess(): boolean {
     if (this.proc && !this.proc.killed) return true
     if (Date.now() < this.nextRestartAt) return false
 
     try {
-      const encoded = Buffer.from(MONITOR_SCRIPT, 'utf16le').toString('base64')
-      const child = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-        {
-          stdio: ['pipe', 'pipe', 'ignore'],
-          windowsHide: true,
-        },
-      )
+      const helperExe = this.findNativeHelper()
+      const child = helperExe
+        ? spawn(helperExe, [], {
+            stdio: ['pipe', 'pipe', 'ignore'],
+            windowsHide: true,
+          })
+        : spawn(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-NoLogo',
+              '-ExecutionPolicy',
+              'Bypass',
+              '-EncodedCommand',
+              Buffer.from(MONITOR_SCRIPT, 'utf16le').toString('base64'),
+            ],
+            {
+              stdio: ['pipe', 'pipe', 'ignore'],
+              windowsHide: true,
+            },
+          )
 
       const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity })
       rl.on('line', (raw) => {
@@ -213,6 +261,7 @@ export class WindowMonitor {
   }
 
   private teardownProcess(): void {
+    this.clearIdleTimer()
     if (this.rl) {
       try { this.rl.close() } catch { /* ignore */ }
       this.rl = null

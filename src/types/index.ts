@@ -270,6 +270,9 @@ declare global {
       checkFolder: (folder: string) => Promise<{ ok: boolean; reason: string }>
       onAppAction: (handler: (action: string) => void) => () => void
       onPowerEvent: (handler: (event: SystemPowerEvent) => void) => () => void
+      onWindowVisibility: (handler: (visible: boolean) => void) => () => void
+      onFloatingOpenChange: (handler: (open: boolean) => void) => () => void
+      isFloatingOpen: () => Promise<boolean>
       quitReady: () => void
     }
   }

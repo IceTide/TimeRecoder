@@ -183,7 +183,7 @@ function syncFloatingHoverWatcher(seedFromHalo = false): void {
         floatingWindow.webContents.send('floating-hover', false)
       }
     }
-  }, 70)
+  }, 95)
 }
 
 function clearFloatingMoveSaveTimer(): void {
@@ -425,6 +425,7 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: true,
     },
   })
 
@@ -449,12 +450,12 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
   }
 
   if (isDev) {
-    void floatingWindow.loadURL('http://localhost:5173/?window=floating')
+    void floatingWindow.loadURL('http://localhost:5173/floating.html')
   } else {
-    const indexPath = path.join(process.resourcesPath, 'dist', 'index.html')
-    floatingWindow.loadFile(indexPath, { query: { window: 'floating' } }).catch(() => {
-      const fallback = path.join(__dirname, '..', 'dist', 'index.html')
-      floatingWindow?.loadFile(fallback, { query: { window: 'floating' } })
+    const floatPath = path.join(process.resourcesPath, 'dist', 'floating.html')
+    floatingWindow.loadFile(floatPath).catch(() => {
+      const fallback = path.join(__dirname, '..', 'dist', 'floating.html')
+      floatingWindow?.loadFile(fallback)
     })
   }
 
@@ -467,6 +468,7 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
       floatingWindow.show()
       floatingWindow.focus()
     }
+    mainWindow?.webContents.send('floating-open-change', true)
     syncFloatingHoverWatcher()
   }
   floatingWindow.once('ready-to-show', reveal)
@@ -513,6 +515,7 @@ function createFloatingWindow(opts?: { inactive?: boolean }) {
     floatingExpanded = false
     floatingPreExpandY = null
     ignoreFloatingMovedUntil = 0
+    mainWindow?.webContents.send('floating-open-change', false)
     rebuildTrayMenu()
   })
 
@@ -578,6 +581,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: true,
     },
   })
 
@@ -606,6 +610,10 @@ function createWindow() {
   mainWindow.on('move', scheduleSave)
   mainWindow.on('maximize', scheduleSave)
   mainWindow.on('unmaximize', scheduleSave)
+  mainWindow.on('hide', () => mainWindow?.webContents.send('window-visibility', false))
+  mainWindow.on('minimize', () => mainWindow?.webContents.send('window-visibility', false))
+  mainWindow.on('show', () => mainWindow?.webContents.send('window-visibility', true))
+  mainWindow.on('restore', () => mainWindow?.webContents.send('window-visibility', true))
 
   mainWindow.on('close', (event) => {
     persistWindowState()
@@ -682,17 +690,27 @@ function makeTrayIcon(active: boolean) {
   return nativeImage.createFromDataURL(makeTrayIconDataURL(32, active))
 }
 
-function rebuildTrayMenu() {
+let lastTrayTooltip = ''
+
+function updateTrayTooltip() {
   if (!tray) return
   const s = lastTrayState
-  const isFocusing = s.active && s.mode === 'focus'
   const statusLine = !s.active
     ? 'TimeRecoder · 待机中'
     : s.mode === 'break'
       ? `TimeRecoder · 休息中 ${s.timeText}`
       : `TimeRecoder · ${s.paused ? '已暂停' : '专注中'} ${s.timeText}${s.label ? ` · ${s.label}` : ''}`
+  if (statusLine !== lastTrayTooltip) {
+    lastTrayTooltip = statusLine
+    tray.setToolTip(statusLine)
+  }
+}
 
-  tray.setToolTip(statusLine)
+function rebuildTrayMenu() {
+  if (!tray) return
+  const s = lastTrayState
+  const isFocusing = s.active && s.mode === 'focus'
+  updateTrayTooltip()
 
   const template: Electron.MenuItemConstructorOptions[] = [
     { label: '显示 / 隐藏窗口', click: toggleWindow },
@@ -744,6 +762,9 @@ function registerPowerEvents() {
   powerMonitor.on('lock-screen', () => sendPower('lock-screen'))
   powerMonitor.on('unlock-screen', () => sendPower('unlock-screen'))
 }
+
+// 纯本地应用禁用磁盘 HTTP 缓存，减少闲置内存与 IO 开销
+app.commandLine.appendSwitch('disable-http-cache')
 
 // 单实例锁：重复启动时唤醒已有窗口
 const gotLock = app.requestSingleInstanceLock()
@@ -811,6 +832,11 @@ app.on('window-all-closed', () => {
 
 ipcMain.on('sync-tray-state', (_e, payload: Partial<TraySyncPayload>) => {
   const prevActive = lastTrayState.active && !lastTrayState.paused
+  const prevIsFocusing = lastTrayState.active && lastTrayState.mode === 'focus'
+  const prevPaused = lastTrayState.paused
+  const prevDefaultMin = Number.isFinite(lastTrayState.defaultMin) && lastTrayState.defaultMin > 0
+    ? Math.round(lastTrayState.defaultMin)
+    : 25
   lastTrayState = {
     active: payload.active === true,
     paused: payload.paused === true,
@@ -820,13 +846,22 @@ ipcMain.on('sync-tray-state', (_e, payload: Partial<TraySyncPayload>) => {
     defaultMin: typeof payload.defaultMin === 'number' && payload.defaultMin > 0 ? payload.defaultMin : 25,
   }
   const nextActive = lastTrayState.active && !lastTrayState.paused
+  const nextIsFocusing = lastTrayState.active && lastTrayState.mode === 'focus'
+  const nextDefaultMin = Number.isFinite(lastTrayState.defaultMin) && lastTrayState.defaultMin > 0
+    ? Math.round(lastTrayState.defaultMin)
+    : 25
   if (tray && prevActive !== nextActive) {
     tray.setImage(makeTrayIcon(nextActive))
   }
-  rebuildTrayMenu()
+  updateTrayTooltip()
+  if (prevIsFocusing !== nextIsFocusing || prevPaused !== lastTrayState.paused || prevDefaultMin !== nextDefaultMin) {
+    rebuildTrayMenu()
+  }
 })
 
 ipcMain.handle('set-mini-mode', (_e, enabled: boolean) => applyMiniMode(enabled === true))
+
+ipcMain.handle('is-floating-open', () => Boolean(floatingWindow && !floatingWindow.isDestroyed()))
 
 ipcMain.handle('toggle-floating-window', (_e, show?: boolean, opts?: { inactive?: boolean }) => toggleFloatingWindow(show, opts))
 

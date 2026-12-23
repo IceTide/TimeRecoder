@@ -174,22 +174,81 @@ export function useGlobalTimers() {
   const lastFloatKeyRef = useRef<string>('')
   const checkingScheduleRef = useRef<boolean>(false)
   const prevFocusSessionIdRef = useRef<number | null | undefined>(undefined)
+  const floatingOpenRef = useRef<boolean>(false)
+
+  const buildTraySnapshot = () => {
+    const cur = useStore.getState()
+    const defaultMin = cur.settings.focusPresets[0] || 25
+    if (cur.focus) {
+      const task = cur.focus.taskId !== undefined ? cur.tasks.find((t) => t.id === cur.focus!.taskId) : undefined
+      const timeText = cur.focus.mode === 'stopwatch'
+        ? fmtClock(cur.focus.elapsedSec)
+        : fmtClock(Math.max(0, cur.focus.plannedMin * 60 - cur.focus.elapsedSec))
+      return {
+        active: true,
+        paused: cur.focus.segmentStartAt === null,
+        mode: 'focus' as const,
+        label: task?.title || cur.focus.customLabel || (cur.focus.mode === 'stopwatch' ? '自由正计时' : '自由专注'),
+        timeText,
+        defaultMin,
+      }
+    }
+    if (cur.breakTimer) {
+      return {
+        active: true,
+        paused: false,
+        mode: 'break' as const,
+        label: cur.breakTimer.kind === 'long' ? '长休息' : '短休息',
+        timeText: fmtClock(Math.max(0, cur.breakTimer.plannedMin * 60 - cur.breakTimer.elapsedSec)),
+        defaultMin,
+      }
+    }
+    return {
+      active: false,
+      paused: false,
+      mode: 'idle' as const,
+      label: '准备专注',
+      timeText: fmtClock(defaultMin * 60),
+      defaultMin,
+    }
+  }
 
   const pushSyncNow = () => {
     const api = window.electronAPI
     if (!api?.syncTrayState && !api?.syncFloatingState) return
-    const payload = buildFloatingPayload(useStore.getState(), lastBreakReminderRef.current)
-    const trayKey = `${payload.active}|${payload.paused}|${payload.mode}|${payload.timeText}|${payload.label}|${payload.defaultMin}`
+    const needFloating = floatingOpenRef.current
+    const trayPayload = needFloating
+      ? buildFloatingPayload(useStore.getState(), lastBreakReminderRef.current)
+      : buildTraySnapshot()
+    const trayKey = `${trayPayload.active}|${trayPayload.paused}|${trayPayload.mode}|${trayPayload.timeText}|${trayPayload.label}|${trayPayload.defaultMin}`
     if (trayKey !== lastTrayKeyRef.current) {
       lastTrayKeyRef.current = trayKey
-      api.syncTrayState?.(payload)
+      api.syncTrayState?.(trayPayload)
     }
+    if (!needFloating) return
+    const payload = trayPayload as FloatingStatePayload
     const floatKey = `${trayKey}|${payload.theme}|${payload.accent}|${payload.todayFocusSec}|${payload.todayGoalPct}|${payload.overdueBreak}|${payload.upcomingEvent?.id ?? ''}:${payload.upcomingEvent?.type ?? ''}:${payload.upcomingEvent?.plannedMin ?? ''}:${payload.upcomingEvent?.minsUntil ?? ''}:${payload.upcomingEvent?.isLive ?? ''}|${payload.widgetStyle}|${payload.autoHideOnHover}|${payload.ambientOn}|${payload.ambientSceneLabel}|${payload.presets.join(',')}`
     if (floatKey !== lastFloatKeyRef.current) {
       lastFloatKeyRef.current = floatKey
       api.syncFloatingState?.(payload)
     }
   }
+
+  useEffect(() => {
+    const api = window.electronAPI
+    if (!api) return
+    api.isFloatingOpen?.().then((open) => {
+      floatingOpenRef.current = open === true
+      if (open) pushSyncNow()
+    }).catch(() => { /* ignore */ })
+    return api.onFloatingOpenChange?.((open) => {
+      floatingOpenRef.current = open
+      if (open) {
+        lastFloatKeyRef.current = ''
+        pushSyncNow()
+      }
+    })
+  }, [])
 
   const isFocusingRunning = Boolean(focus && focus.segmentStartAt !== null)
   const isBreaking = Boolean(breakTimer)
@@ -252,7 +311,9 @@ export function useGlobalTimers() {
     if (ui.dueEventPrompt) ui.setDueEventPrompt(null)
   }, [focus?.sessionId, breakTimer?.startedAt])
 
-  // 每秒推进专注与休息计时 + 日程到点提醒/可选自动专注 + 久坐提醒 + 托盘/悬浮窗同步
+  const hasActiveTimer = isFocusingRunning || isBreaking
+
+  // 计时/日程/久坐调度：有计时任务时 1s 精确推进；待机时降频至 15s 减少后台唤醒
   useEffect(() => {
     if (!loaded) return
     const checkDueSchedule = async () => {
@@ -377,7 +438,7 @@ export function useGlobalTimers() {
       }
     }
 
-    const timer = window.setInterval(() => {
+    const runTick = () => {
       const state = useStore.getState()
 
       // 1) 专注计时推进
@@ -432,10 +493,15 @@ export function useGlobalTimers() {
 
       // 5) 同步系统托盘与独立桌面悬浮窗状态
       pushSyncNow()
-    }, 1000)
+    }
+
+    if (!hasActiveTimer) {
+      void checkDueSchedule()
+    }
+    const timer = window.setInterval(runTick, hasActiveTimer ? 1000 : 15_000)
 
     return () => window.clearInterval(timer)
-  }, [loaded])
+  }, [loaded, hasActiveTimer])
 
   // 独立悬浮窗结构化指令监听
   useEffect(() => {

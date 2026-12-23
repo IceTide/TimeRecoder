@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN" data-floating-window="1">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TimeRecoder Floating</title>
+    <script>
+      try {
+        document.documentElement.dataset.floatingWindow = '1'
+        var t = localStorage.getItem('tr_theme')
+        var a = localStorage.getItem('tr_accent')
+        document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t : 'dark'
+        document.documentElement.dataset.accent =
+          a === 'indigo' || a === 'mist' || a === 'cyan' || a === 'emerald' || a === 'amber'
+            ? a
+            : 'indigo'
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark'
+        document.documentElement.dataset.accent = 'indigo'
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/floating-entry.tsx"></script>
+  </body>
+</html>

@@ -1,6 +1,3 @@
-import html2canvas from 'html2canvas'
-import { jsPDF } from 'jspdf'
-
 export type ExportKind = 'markdown' | 'csv' | 'png' | 'pdf'
 
 export function downloadBlob(blob: Blob, filename: string): void {
@@ -61,6 +58,10 @@ export async function exportReport({ kind, node, markdown = '', csv = '', fileBa
   const isLight = document.documentElement.dataset.theme === 'light'
   const bg = getThemeBgHex()
   const cardBg = isLight ? '#FFFFFF' : '#1C1C1E'
+  const [{ default: html2canvas }, jspdfMod] = await Promise.all([
+    import('html2canvas'),
+    kind === 'pdf' ? import('jspdf') : Promise.resolve(null),
+  ])
   const canvas = await html2canvas(node, {
     scale: 2,
     useCORS: true,
@@ -82,6 +83,7 @@ export async function exportReport({ kind, node, markdown = '', csv = '', fileBa
     if (!blob) throw new Error('PNG 编码失败')
     downloadBlob(blob, `${fileBase}.png`)
   } else {
+    const { jsPDF } = jspdfMod!
     const pdf = new jsPDF({
       orientation: canvas.width >= canvas.height ? 'landscape' : 'portrait',
       unit: 'px',

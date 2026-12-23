@@ -128,6 +128,17 @@ const api = {
     ipcRenderer.on('system-power', listener)
     return () => ipcRenderer.removeListener('system-power', listener)
   },
+  onWindowVisibility: (handler: (visible: boolean) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, visible: boolean) => handler(visible === true)
+    ipcRenderer.on('window-visibility', listener)
+    return () => ipcRenderer.removeListener('window-visibility', listener)
+  },
+  onFloatingOpenChange: (handler: (open: boolean) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, open: boolean) => handler(open === true)
+    ipcRenderer.on('floating-open-change', listener)
+    return () => ipcRenderer.removeListener('floating-open-change', listener)
+  },
+  isFloatingOpen: () => ipcRenderer.invoke('is-floating-open') as Promise<boolean>,
   quitReady: () => ipcRenderer.send('quit-ready'),
 }
 

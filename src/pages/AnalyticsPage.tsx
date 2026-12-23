@@ -1,10 +1,12 @@
+import { lazy, Suspense } from 'react'
 import { BarChart3, Compass, FileBarChart2, Users } from 'lucide-react'
 import { useUIStore } from '../store/useUIStore'
 import OverviewTab from './analytics/OverviewTab'
-import InsightsTab from './analytics/InsightsTab'
-import WeeklyReportTab from './analytics/WeeklyReportTab'
-import ClientReportTab from './analytics/ClientReportTab'
 import type { AnalyticsTab } from '../types'
+
+const InsightsTab = lazy(() => import('./analytics/InsightsTab'))
+const WeeklyReportTab = lazy(() => import('./analytics/WeeklyReportTab'))
+const ClientReportTab = lazy(() => import('./analytics/ClientReportTab'))
 
 const TABS: { id: AnalyticsTab; label: string; icon: typeof BarChart3 }[] = [
   { id: 'overview', label: '总览统计', icon: BarChart3 },
@@ -41,10 +43,12 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
-      {activeTab === 'overview' && <OverviewTab />}
-      {activeTab === 'insights' && <InsightsTab />}
-      {activeTab === 'weekly' && <WeeklyReportTab />}
-      {activeTab === 'client' && <ClientReportTab initialProjectId={initialClientProject} />}
+      <Suspense fallback={null}>
+        {activeTab === 'overview' && <OverviewTab />}
+        {activeTab === 'insights' && <InsightsTab />}
+        {activeTab === 'weekly' && <WeeklyReportTab />}
+        {activeTab === 'client' && <ClientReportTab initialProjectId={initialClientProject} />}
+      </Suspense>
     </div>
   )
 }
