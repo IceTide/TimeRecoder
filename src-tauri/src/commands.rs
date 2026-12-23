@@ -1,0 +1,535 @@
+use crate::floating::{self, FloatingRuntime, FLOATING_LABEL};
+use crate::tray::{self, TrayStatePayload};
+use crate::win_monitor;
+use crate::window_state::{save_window_state, PersistedWindowState};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::fs::{self, OpenOptions};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, Theme,
+};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
+
+pub struct AppState {
+    pub window_state: Mutex<PersistedWindowState>,
+    pub last_floating_state: Mutex<Value>,
+    pub last_tray_state: Mutex<TrayStatePayload>,
+    pub last_tray_tooltip: Mutex<String>,
+    pub floating: Mutex<FloatingRuntime>,
+    pub mini_mode: Mutex<bool>,
+    pub saved_normal_bounds: Mutex<Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>>,
+    pub is_quitting: Arc<AtomicBool>,
+    pub quit_confirmed: Arc<AtomicBool>,
+}
+
+impl AppState {
+    pub fn new(initial: PersistedWindowState) -> Self {
+        let default_floating = json!({
+            "active": false,
+            "paused": false,
+            "mode": "idle",
+            "label": "准备专注",
+            "timeText": "25:00",
+            "progress": 0,
+            "theme": "dark",
+            "accent": "indigo",
+            "defaultMin": 25,
+            "todayFocusSec": 0,
+            "dailyFocusGoalMin": 120,
+            "todayGoalPct": 0,
+            "todaySessions": 0,
+            "overdueBreak": false,
+            "upcomingEvent": null,
+            "presets": [25, 50, 90],
+            "widgetStyle": "timer",
+            "autoHideOnHover": false,
+            "ambientOn": false,
+            "ambientSceneLabel": "雨声"
+        });
+        Self {
+            window_state: Mutex::new(initial),
+            last_floating_state: Mutex::new(default_floating),
+            last_tray_state: Mutex::new(TrayStatePayload::default()),
+            last_tray_tooltip: Mutex::new(String::new()),
+            floating: Mutex::new(FloatingRuntime::default()),
+            mini_mode: Mutex::new(false),
+            saved_normal_bounds: Mutex::new(None),
+            is_quitting: Arc::new(AtomicBool::new(false)),
+            quit_confirmed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit_to("main", "window-visibility", true);
+    }
+}
+
+pub fn toggle_main_window(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let visible = win.is_visible().unwrap_or(false);
+    let minimized = win.is_minimized().unwrap_or(false);
+    if visible && !minimized {
+        let _ = win.hide();
+        let _ = app.emit_to("main", "window-visibility", false);
+    } else {
+        show_main_window(app);
+    }
+}
+
+pub fn persist_main_bounds(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    if *state.mini_mode.lock().unwrap() {
+        return;
+    }
+    let is_max = win.is_maximized().unwrap_or(false);
+    let snapshot = {
+        let mut ws = state.window_state.lock().unwrap();
+        ws.is_maximized = Some(is_max);
+        if !is_max {
+            if let (Ok(pos), Ok(sz), Ok(scale)) =
+                (win.outer_position(), win.outer_size(), win.scale_factor())
+            {
+                ws.x = Some(pos.x);
+                ws.y = Some(pos.y);
+                ws.width = ((sz.width as f64) / scale).round().max(920.0) as u32;
+                ws.height = ((sz.height as f64) / scale).round().max(620.0) as u32;
+            }
+        }
+        ws.clone()
+    };
+    save_window_state(app, &snapshot);
+}
+
+pub fn begin_graceful_quit(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.is_quitting.store(true, Ordering::Relaxed);
+    persist_main_bounds(app);
+    if let Some(fw) = app.get_webview_window(FLOATING_LABEL) {
+        floating::persist_floating_bounds(app, &fw);
+    }
+    if state.quit_confirmed.load(Ordering::Relaxed) {
+        app.exit(0);
+        return;
+    }
+    let _ = app.emit_to("main", "app-action", "prepare-quit");
+    let app_fb = app.clone();
+    let confirmed = state.quit_confirmed.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(2000));
+        if !confirmed.swap(true, Ordering::Relaxed) {
+            app_fb.exit(0);
+        }
+    });
+}
+
+pub fn handle_tray_menu_event(app: &AppHandle, id: &str) {
+    match id {
+        "toggle-win" => toggle_main_window(app),
+        "toggle-float" => {
+            floating::toggle_floating(app, None, false);
+        }
+        "start-focus" => {
+            let _ = app.emit_to("main", "app-action", "start-focus");
+        }
+        "pause-resume" => {
+            let _ = app.emit_to("main", "app-action", "pause-resume-focus");
+        }
+        "finish-focus" => {
+            let _ = app.emit_to("main", "app-action", "finish-focus");
+        }
+        "settings" => {
+            show_main_window(app);
+            let _ = app.emit_to("main", "app-action", "goto-settings");
+        }
+        "quit" => begin_graceful_quit(app),
+        _ => {}
+    }
+}
+
+#[derive(Serialize)]
+pub struct CheckFolderResult {
+    ok: bool,
+    reason: String,
+}
+
+#[tauri::command]
+pub fn open_external(app: AppHandle, url: String) -> Result<(), String> {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn notify(app: AppHandle, title: String, body: String) {
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+#[tauri::command]
+pub fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+#[tauri::command]
+pub fn is_dev() -> bool {
+    cfg!(debug_assertions)
+}
+
+#[tauri::command]
+pub fn active_window_info() -> String {
+    let info = win_monitor::get_active_window_info();
+    serde_json::to_string(&info).unwrap_or_else(|_| r#"{"app":"","title":"","idleSec":0}"#.into())
+}
+
+#[tauri::command]
+pub fn active_window_title() -> String {
+    win_monitor::get_active_window_info().title
+}
+
+#[tauri::command]
+pub fn set_mini_mode(app: AppHandle, state: State<AppState>, enabled: bool) -> bool {
+    let Some(win) = app.get_webview_window("main") else {
+        return false;
+    };
+    let current = *state.mini_mode.lock().unwrap();
+    if enabled == current {
+        return current;
+    }
+
+    if enabled {
+        let is_max = win.is_maximized().unwrap_or(false);
+        let pos = win.outer_position().ok().unwrap_or(PhysicalPosition::new(100, 100));
+        let sz = win.outer_size().ok().unwrap_or(PhysicalSize::new(1280, 820));
+        *state.saved_normal_bounds.lock().unwrap() = Some((pos, sz, is_max));
+        if is_max {
+            let _ = win.unmaximize();
+        }
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let mini_w = (368.0 * scale).round() as i32;
+        let mini_h = (152.0 * scale).round() as i32;
+        let _ = win.set_min_size(Some(LogicalSize::new(320.0, 140.0)));
+        let _ = win.set_resizable(false);
+        let _ = win.set_always_on_top(true);
+        if let Ok(Some(mon)) = win.current_monitor() {
+            let area = mon.work_area();
+            let margin = (24.0 * scale).round() as i32;
+            let x = area.position.x + area.size.width as i32 - mini_w - margin;
+            let y = area.position.y + area.size.height as i32 - mini_h - margin;
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+        }
+        let _ = win.set_size(PhysicalSize::new(mini_w as u32, mini_h as u32));
+        let _ = win.show();
+        *state.mini_mode.lock().unwrap() = true;
+    } else {
+        let _ = win.set_always_on_top(false);
+        let _ = win.set_resizable(true);
+        let _ = win.set_min_size(Some(LogicalSize::new(920.0, 620.0)));
+        let saved = state.saved_normal_bounds.lock().unwrap().take();
+        if let Some((pos, sz, is_max)) = saved {
+            let _ = win.set_position(pos);
+            let _ = win.set_size(sz);
+            if is_max {
+                let _ = win.maximize();
+            }
+        } else {
+            let _ = win.set_size(LogicalSize::new(1280.0, 820.0));
+            let _ = win.center();
+        }
+        *state.mini_mode.lock().unwrap() = false;
+    }
+    *state.mini_mode.lock().unwrap()
+}
+
+#[tauri::command]
+pub fn toggle_floating_window(
+    app: AppHandle,
+    show: Option<bool>,
+    inactive: Option<bool>,
+) -> bool {
+    floating::toggle_floating(&app, show, inactive.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn is_floating_open(app: AppHandle) -> bool {
+    app.get_webview_window(FLOATING_LABEL).is_some()
+}
+
+#[tauri::command]
+pub fn sync_floating_state(app: AppHandle, state: State<AppState>, payload: Value) {
+    let prev_auto_hide = state
+        .last_floating_state
+        .lock()
+        .unwrap()
+        .get("autoHideOnHover")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let next_auto_hide = payload
+        .get("autoHideOnHover")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    *state.last_floating_state.lock().unwrap() = payload.clone();
+    let _ = app.emit_to(FLOATING_LABEL, "floating-state", payload);
+    floating::sync_hover_watcher(&app, !prev_auto_hide && next_auto_hide);
+}
+
+#[tauri::command]
+pub fn get_floating_state(state: State<AppState>) -> Value {
+    state.last_floating_state.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn send_floating_command(app: AppHandle, state: State<AppState>, cmd: Value) {
+    let cmd_type = cmd.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if cmd_type == "show-main" {
+        show_main_window(&app);
+        return;
+    }
+    if cmd_type == "close-floating" {
+        floating::toggle_floating(&app, Some(false), false);
+        return;
+    }
+    if cmd_type == "set-auto-hide" {
+        let enabled = cmd
+            .get("enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let prev = {
+            let mut last = state.last_floating_state.lock().unwrap();
+            let p = last
+                .get("autoHideOnHover")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if let Some(obj) = last.as_object_mut() {
+                obj.insert("autoHideOnHover".to_string(), Value::Bool(enabled));
+            }
+            p
+        };
+        floating::sync_hover_watcher(&app, !prev && enabled);
+    }
+    let _ = app.emit_to("main", "floating-action", cmd);
+}
+
+#[tauri::command]
+pub fn resize_floating_window(app: AppHandle, width: f64, height: f64) -> String {
+    floating::resize_floating(&app, width, height)
+}
+
+#[tauri::command]
+pub fn start_floating_drag(app: AppHandle) {
+    floating::start_drag(&app);
+}
+
+#[tauri::command]
+pub fn move_floating_drag(app: AppHandle) {
+    floating::move_drag(&app);
+}
+
+#[tauri::command]
+pub fn end_floating_drag(app: AppHandle) {
+    floating::end_drag(&app);
+}
+
+#[tauri::command]
+pub fn sync_window_theme(app: AppHandle, theme: String) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let is_light = theme == "light";
+    let _ = win.set_theme(Some(if is_light {
+        Theme::Light
+    } else {
+        Theme::Dark
+    }));
+}
+
+#[tauri::command]
+pub fn sync_tray_state(app: AppHandle, state: State<AppState>, payload: TrayStatePayload) {
+    let (tooltip_changed, icon_changed, menu_changed) = {
+        let mut last = state.last_tray_state.lock().unwrap();
+        let prev_active = last.active && !last.paused;
+        let prev_is_focusing = last.active && last.mode == "focus";
+        let prev_paused = last.paused;
+        let prev_min = if last.default_min.is_finite() && last.default_min > 0.0 {
+            last.default_min.round() as u32
+        } else {
+            25
+        };
+
+        let next_active = payload.active && !payload.paused;
+        let next_is_focusing = payload.active && payload.mode == "focus";
+        let next_paused = payload.paused;
+        let next_min = if payload.default_min.is_finite() && payload.default_min > 0.0 {
+            payload.default_min.round() as u32
+        } else {
+            25
+        };
+
+        let tip = tray::format_tooltip(&payload);
+        let mut last_tip = state.last_tray_tooltip.lock().unwrap();
+        let t_changed = tip != *last_tip;
+        if t_changed {
+            *last_tip = tip;
+        }
+        *last = payload.clone();
+
+        (
+            t_changed,
+            prev_active != next_active,
+            prev_is_focusing != next_is_focusing
+                || prev_paused != next_paused
+                || prev_min != next_min,
+        )
+    };
+    let floating_open = app.get_webview_window(FLOATING_LABEL).is_some();
+    tray::update_tray(
+        &app,
+        &payload,
+        tooltip_changed,
+        icon_changed,
+        menu_changed,
+        floating_open,
+    );
+}
+
+#[tauri::command]
+pub async fn pick_folder(app: AppHandle) -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .set_title("选择 Obsidian 日志文件夹")
+        .pick_folder(move |res| {
+            let _ = tx.send(res.map(|p| p.to_string()));
+        });
+    tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
+        .ok()
+        .flatten()
+}
+
+fn is_valid_daily_filename(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 13
+        && b[0..4].iter().all(|c| c.is_ascii_digit())
+        && b[4] == b'-'
+        && b[5..7].iter().all(|c| c.is_ascii_digit())
+        && b[7] == b'-'
+        && b[8..10].iter().all(|c| c.is_ascii_digit())
+        && &b[10..13] == b".md"
+}
+
+#[tauri::command]
+pub fn write_daily_note(
+    base_dir: String,
+    file_name: String,
+    content: String,
+) -> Result<String, String> {
+    if base_dir.is_empty() || file_name.is_empty() {
+        return Err("参数不完整".to_string());
+    }
+    if !is_valid_daily_filename(&file_name) {
+        return Err("文件名必须是 YYYY-MM-DD.md".to_string());
+    }
+    let rel = Path::new(&file_name);
+    if rel.components().count() != 1 || !matches!(rel.components().next(), Some(Component::Normal(_)))
+    {
+        return Err("非法文件名".to_string());
+    }
+    let root = PathBuf::from(&base_dir);
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let canon_root = fs::canonicalize(&root).map_err(|e| e.to_string())?;
+    let target = canon_root.join(&file_name);
+    if target.parent() != Some(canon_root.as_path()) {
+        return Err("非法路径".to_string());
+    }
+    fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn check_folder(folder: String) -> CheckFolderResult {
+    if folder.is_empty() {
+        return CheckFolderResult {
+            ok: false,
+            reason: "未设置".to_string(),
+        };
+    }
+    let dir = Path::new(&folder);
+    if !dir.is_dir() {
+        return CheckFolderResult {
+            ok: false,
+            reason: "文件夹不可写或不存在".to_string(),
+        };
+    }
+    let probe = dir.join(".timerecoder-write-probe");
+    match OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = fs::remove_file(probe);
+            CheckFolderResult {
+                ok: true,
+                reason: String::new(),
+            }
+        }
+        Err(_) => CheckFolderResult {
+            ok: false,
+            reason: "文件夹不可写或不存在".to_string(),
+        },
+    }
+}
+
+#[tauri::command]
+pub fn quit_ready(app: AppHandle, state: State<AppState>) {
+    if !state.quit_confirmed.swap(true, Ordering::Relaxed) {
+        app.exit(0);
+    }
+}
+
+#[tauri::command]
+pub fn main_minimize(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.minimize();
+        let _ = app.emit_to("main", "window-visibility", false);
+    }
+}
+
+#[tauri::command]
+pub fn main_toggle_maximize(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        if win.is_maximized().unwrap_or(false) {
+            let _ = win.unmaximize();
+        } else {
+            let _ = win.maximize();
+        }
+    }
+}
+
+#[tauri::command]
+pub fn main_close(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        persist_main_bounds(&app);
+        let _ = win.hide();
+        let _ = app.emit_to("main", "window-visibility", false);
+    }
+}

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
+import { Minus, Square, X } from 'lucide-react'
 import ErrorBoundary from './components/ErrorBoundary'
 import AmbientCanvas from './components/AmbientCanvas'
 import SpatialBar from './components/SpatialBar'
@@ -41,8 +42,12 @@ function AppContent() {
 
   useEffect(() => {
     const plat = window.electronAPI?.platform
-    if (plat === 'win32') document.documentElement.dataset.electronWin = '1'
-    else if (plat === 'darwin') document.documentElement.dataset.electronMac = '1'
+    if (plat === 'win32') {
+      document.documentElement.dataset.electronWin = '1'
+      if (window.electronAPI?.isTauri) document.documentElement.dataset.tauriWin = '1'
+    } else if (plat === 'darwin') {
+      document.documentElement.dataset.electronMac = '1'
+    }
     void loadAll()
   }, [loadAll])
 
@@ -75,12 +80,48 @@ function AppContent() {
   }
 
   const isSpatialFocus = route.type === 'focus'
+  const showTauriWinControls = Boolean(
+    window.electronAPI?.isTauri && window.electronAPI?.platform === 'win32',
+  )
 
   return (
     <>
       <AmbientCanvas />
       <div className="app-shell">
-        <div className="win-titlebar-drag" aria-hidden="true" />
+        <div
+          className="win-titlebar-drag"
+          data-tauri-drag-region={showTauriWinControls ? '' : undefined}
+          onDoubleClick={showTauriWinControls ? () => window.electronAPI?.windowToggleMaximize?.() : undefined}
+          aria-hidden="true"
+        />
+        {showTauriWinControls && (
+          <div className="tauri-win-controls" aria-label="窗口控制">
+            <button
+              type="button"
+              className="tauri-win-btn"
+              aria-label="最小化"
+              onClick={() => window.electronAPI?.windowMinimize?.()}
+            >
+              <Minus size={14} strokeWidth={1.6} />
+            </button>
+            <button
+              type="button"
+              className="tauri-win-btn"
+              aria-label="最大化或还原"
+              onClick={() => window.electronAPI?.windowToggleMaximize?.()}
+            >
+              <Square size={10} strokeWidth={1.6} />
+            </button>
+            <button
+              type="button"
+              className="tauri-win-btn close"
+              aria-label="隐藏到托盘"
+              onClick={() => window.electronAPI?.windowClose?.()}
+            >
+              <X size={14} strokeWidth={1.6} />
+            </button>
+          </div>
+        )}
         <SpatialBar />
         <main className={`page-scroll ${isSpatialFocus ? 'focus-scroll' : ''}`}>
           <div key={route.type} className="page-transition">

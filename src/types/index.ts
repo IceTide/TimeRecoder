@@ -274,6 +274,11 @@ declare global {
       onFloatingOpenChange: (handler: (open: boolean) => void) => () => void
       isFloatingOpen: () => Promise<boolean>
       quitReady: () => void
+      isTauri?: boolean
+      startNativeDrag?: () => void
+      windowMinimize?: () => void
+      windowToggleMaximize?: () => void
+      windowClose?: () => void
     }
   }
 }

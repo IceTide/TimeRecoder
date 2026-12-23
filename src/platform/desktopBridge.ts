@@ -1,0 +1,118 @@
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { FloatingCommand, FloatingStatePayload, SystemPowerEvent, TrayStatePayload } from '../types'
+
+function subscribe<T>(event: string, handler: (payload: T) => void): () => void {
+  let cancelled = false
+  let unlisten: (() => void) | undefined
+  void listen<T>(event, (e) => {
+    if (!cancelled) handler(e.payload)
+  })
+    .then((fn) => {
+      if (cancelled) fn()
+      else unlisten = fn
+    })
+    .catch(() => {
+      // ignore if window is closing
+    })
+  return () => {
+    cancelled = true
+    unlisten?.()
+  }
+}
+
+function detectPlatform(): string {
+  if (typeof navigator === 'undefined') return 'win32'
+  const ua = navigator.userAgent.toLowerCase()
+  if (ua.includes('win')) return 'win32'
+  if (ua.includes('mac')) return 'darwin'
+  return 'linux'
+}
+
+/**
+ * Installs a unified window.electronAPI adapter when running inside Tauri 2.
+ * Leaves Electron's preload API and plain browser environments untouched.
+ */
+export function initDesktopBridge(): void {
+  if (typeof window === 'undefined') return
+  if (window.electronAPI) return
+  if (!('__TAURI_INTERNALS__' in window)) return
+
+  window.electronAPI = {
+    isTauri: true,
+    platform: detectPlatform(),
+    openExternal: (url: string) => invoke<void>('open_external', { url }),
+    notify: (title: string, body: string) => invoke<void>('notify', { title, body }),
+    getVersion: () => invoke<string>('app_version'),
+    isDev: () => invoke<boolean>('is_dev'),
+    activeWindowTitle: () => invoke<string>('active_window_title'),
+    activeWindowInfo: () => invoke<string>('active_window_info'),
+    setMiniMode: (enabled: boolean) => invoke<boolean>('set_mini_mode', { enabled }),
+    toggleFloatingWindow: (show?: boolean, opts?: { inactive?: boolean }) =>
+      invoke<boolean>('toggle_floating_window', {
+        show: show ?? null,
+        inactive: opts?.inactive ?? false,
+      }),
+    syncFloatingState: (payload: FloatingStatePayload) => {
+      void invoke('sync_floating_state', { payload })
+    },
+    getFloatingState: () => invoke<FloatingStatePayload | null>('get_floating_state'),
+    sendFloatingCommand: (cmd: FloatingCommand) => {
+      void invoke('send_floating_command', { cmd })
+    },
+    onFloatingState: (handler) => subscribe<FloatingStatePayload>('floating-state', handler),
+    setFloatingIgnoreMouse: () => {
+      // No-op: floating window uses tight dynamic bounds with native drag
+    },
+    resizeFloatingWindow: (width: number, height: number) =>
+      invoke<'left' | 'right'>('resize_floating_window', { width, height }),
+    onFloatingHover: (handler) => subscribe<boolean>('floating-hover', (v) => handler(v === true)),
+    onFloatingAlign: (handler) =>
+      subscribe<'left' | 'right'>('floating-align', (a) => handler(a === 'left' ? 'left' : 'right')),
+    onFloatingToggleMenu: (handler) => subscribe<unknown>('floating-toggle-menu', () => handler()),
+    startFloatingDrag: () => {
+      void invoke('start_floating_drag')
+    },
+    moveFloatingDrag: () => {
+      void invoke('move_floating_drag')
+    },
+    endFloatingDrag: () => {
+      void invoke('end_floating_drag')
+    },
+    onFloatingAction: (handler) => subscribe<FloatingCommand>('floating-action', handler),
+    syncWindowTheme: (theme: 'dark' | 'light') => {
+      void invoke('sync_window_theme', { theme })
+    },
+    syncTrayState: (payload: TrayStatePayload) => {
+      void invoke('sync_tray_state', { payload })
+    },
+    pickFolder: () => invoke<string | null>('pick_folder'),
+    writeDailyNote: (baseDir: string, fileName: string, content: string) =>
+      invoke<string>('write_daily_note', { baseDir, fileName, content }),
+    checkFolder: (folder: string) =>
+      invoke<{ ok: boolean; reason: string }>('check_folder', { folder }),
+    onAppAction: (handler) => subscribe<string>('app-action', handler),
+    onPowerEvent: (handler) => subscribe<SystemPowerEvent>('system-power', handler),
+    onWindowVisibility: (handler) =>
+      subscribe<boolean>('window-visibility', (v) => handler(v === true)),
+    onFloatingOpenChange: (handler) =>
+      subscribe<boolean>('floating-open-change', (v) => handler(v === true)),
+    isFloatingOpen: () => invoke<boolean>('is_floating_open'),
+    quitReady: () => {
+      void invoke('quit_ready')
+    },
+    startNativeDrag: () => {
+      void getCurrentWindow().startDragging()
+    },
+    windowMinimize: () => {
+      void invoke('main_minimize')
+    },
+    windowToggleMaximize: () => {
+      void invoke('main_toggle_maximize')
+    },
+    windowClose: () => {
+      void invoke('main_close')
+    },
+  }
+}

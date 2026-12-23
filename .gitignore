@@ -14,3 +14,5 @@ release/
 .screenshots/
 
 .tmp-test/
+src-tauri/target/
+src-tauri/gen/

@@ -400,7 +400,18 @@ export function RizeFloatingShell({ state, standalone, onCmd, onAlignChange, inA
         tabIndex={0}
         aria-expanded={menuOpen}
         aria-label="TimeRecoder 悬浮计时窗"
-        onPointerDown={useNativeDrag ? undefined : onPillPointerDown}
+        data-tauri-drag-region={useNativeDrag ? '' : undefined}
+        onContextMenu={standalone ? (e) => {
+          e.preventDefault()
+          setMenuOpen((v) => !v)
+        } : undefined}
+        onPointerDown={useNativeDrag
+          ? (e) => {
+              if (e.button === 0 && window.electronAPI?.startNativeDrag) {
+                window.electronAPI.startNativeDrag()
+              }
+            }
+          : onPillPointerDown}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()

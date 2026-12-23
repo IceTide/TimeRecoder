@@ -112,6 +112,45 @@
   z-index: 45;
 }
 
+.tauri-win-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 32px;
+  display: flex;
+  align-items: stretch;
+  z-index: 60;
+}
+
+.tauri-win-btn {
+  width: 46px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  color: #F5F5F7;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background 0.12s var(--ease), color 0.12s var(--ease);
+}
+
+[data-theme='light'] .tauri-win-btn {
+  color: #1D1D1F;
+}
+
+.tauri-win-btn:hover {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+[data-theme='light'] .tauri-win-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.tauri-win-btn.close:hover {
+  background: #C42B1C;
+  color: #FFFFFF;
+}
+
 /* 指针追光表面与微亮边缘 */
 .spatial-bar::before,
 .spatial-popover::before {
