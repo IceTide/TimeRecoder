@@ -15,6 +15,7 @@ import AnalyticsPage from './pages/AnalyticsPage'
 import ProjectDetailPage from './pages/ProjectDetailPage'
 import SettingsPage from './pages/SettingsPage'
 import { useGlobalTimers } from './hooks/useGlobalTimers'
+import { useFocusGuard } from './hooks/useFocusGuard'
 import { useObsidianAutoWrite } from './hooks/useObsidianLog'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useStore } from './store/useStore'
@@ -38,6 +39,7 @@ function AppContent() {
   }, [loadAll])
 
   useGlobalTimers()
+  useFocusGuard()
   useObsidianAutoWrite()
   useKeyboardShortcuts()
 

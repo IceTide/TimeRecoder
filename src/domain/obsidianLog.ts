@@ -1,5 +1,6 @@
 import type { Task, TimeCategory, TimeEntry } from '../types'
 import { CATEGORY_LABEL, fmtDuration, fmtTime } from './time'
+import { formatFocusAppSummary } from './focusApps'
 
 export const DEFAULT_LOG_TEMPLATE = `## 时间投入
 
@@ -83,7 +84,8 @@ export function renderDailyLog(ctx: LogContext): string {
     .map((e) => {
       const task = e.taskId !== undefined ? ctx.tasks.find((t) => t.id === e.taskId) : undefined
       const name = task?.title || e.note || CATEGORY_LABEL[e.category]
-      return `- ${fmtTime(e.startAt)}–${fmtTime(e.endAt)}　${name}（${fmtDuration(e.durationSec)}）`
+      const apps = e.appBreakdown?.length ? ` · 应用：${formatFocusAppSummary(e.appBreakdown, 3)}` : ''
+      return `- ${fmtTime(e.startAt)}–${fmtTime(e.endAt)}　${name}（${fmtDuration(e.durationSec)}）${apps}`
     })
     .join('\n') || '- 暂无记录'
 

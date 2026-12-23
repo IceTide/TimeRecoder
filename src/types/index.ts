@@ -62,6 +62,13 @@ export interface Task {
   seriesId?: string
 }
 
+export interface FocusAppUsage {
+  app: string
+  category: TimeCategory
+  durationSec: number
+  lastTitle?: string
+}
+
 export interface TimeEntry {
   id?: number
   taskId?: number
@@ -75,6 +82,7 @@ export interface TimeEntry {
   createdAt: number
   sourceApp?: string
   sourceTitle?: string
+  appBreakdown?: FocusAppUsage[]
 }
 
 export interface FocusSession {
@@ -88,6 +96,7 @@ export interface FocusSession {
   mode?: FocusMode
   note?: string
   distractionCount?: number
+  appBreakdown?: FocusAppUsage[]
 }
 
 export interface CalendarEvent {

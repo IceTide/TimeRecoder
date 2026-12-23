@@ -21,7 +21,8 @@ import {
 } from '../../domain/analytics'
 import { exportReport } from '../../domain/reportExport'
 import { computeFocusStreaks, recentActiveDays } from '../../domain/streak'
-import { CATEGORY_LABEL, CATEGORY_LIST, fmtDate, fmtDuration, fmtDurationShort, fmtFriendlyDay, fmtTime } from '../../domain/time'
+import { formatFocusAppSummary } from '../../domain/focusApps'
+import { CATEGORY_COLOR, CATEGORY_LABEL, CATEGORY_LIST, fmtDate, fmtDuration, fmtDurationShort, fmtFriendlyDay, fmtTime } from '../../domain/time'
 import type { TimeCategory, TimeEntry } from '../../types'
 
 function DeltaBadge({ value }: { value: number | null }) {
@@ -96,7 +97,8 @@ export default function OverviewTab() {
       if (!q) return true
       const taskTitle = e.taskId !== undefined ? (tasks.find((t) => t.id === e.taskId)?.title ?? '') : ''
       const projName = e.projectId !== undefined ? (projects.find((p) => p.id === e.projectId)?.name ?? '') : ''
-      return `${taskTitle} ${projName} ${e.note ?? ''}`.toLowerCase().includes(q)
+      const appsText = e.appBreakdown?.map((a) => a.app).join(' ') ?? ''
+      return `${taskTitle} ${projName} ${e.note ?? ''} ${appsText}`.toLowerCase().includes(q)
     })
   }, [scoped, catFilter, ledgerQuery, tasks, projects])
 
@@ -426,6 +428,20 @@ export default function OverviewTab() {
                     {proj ? ` · ${proj.name}` : ''}
                     {` · ${e.source === 'focus' ? '专注' : e.source === 'manual' ? '手动' : '自动'}`}
                   </div>
+                  {e.appBreakdown && e.appBreakdown.length > 0 && (
+                    <div className="entry-apps" title={formatFocusAppSummary(e.appBreakdown, 12)}>
+                      {e.appBreakdown.slice(0, 4).map((item) => (
+                        <span className="entry-app-chip tabular" key={`${e.id}-${item.app.toLowerCase()}`}>
+                          <span className="entry-app-dot" style={{ background: CATEGORY_COLOR[item.category] }} />
+                          <span className="truncate">{item.app}</span>
+                          <em>{fmtDurationShort(item.durationSec)}</em>
+                        </span>
+                      ))}
+                      {e.appBreakdown.length > 4 && (
+                        <span className="entry-app-more tabular">+{e.appBreakdown.length - 4}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <select
                   className="select sm"

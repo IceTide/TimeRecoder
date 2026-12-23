@@ -4,6 +4,7 @@ import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import { fmtClock } from '../domain/time'
 import { AMBIENT_SCENES, ambientEngine, playCompletionChime } from '../domain/ambientSound'
+import { computeAutoPollIntervalSec } from '../domain/focusApps'
 import {
   calcEventFocusMinutes, eventTriggerKey, findDueScheduleEvent, shouldAutoStartSchedule,
 } from '../domain/scheduleTrigger'
@@ -190,18 +191,25 @@ export function useGlobalTimers() {
     }
   }
 
-  // 自动追踪定时轮询
+  const isFocusingRunning = Boolean(focus && focus.segmentStartAt !== null)
+  const isBreaking = Boolean(breakTimer)
+
+  // 自动追踪定时轮询：休息期间暂停；专注运行期间收紧至最高 15 秒采样以记录应用组成
   useEffect(() => {
-    if (!loaded || !autoEnabled) return
+    if (!loaded || !autoEnabled || isBreaking) return
     const poll = () => { void useStore.getState().pollAuto() }
     poll()
-    const timer = window.setInterval(poll, Math.max(10, autoIntervalSec) * 1000)
+    const intervalMs = computeAutoPollIntervalSec(autoIntervalSec, isFocusingRunning) * 1000
+    const timer = window.setInterval(poll, intervalMs)
     return () => window.clearInterval(timer)
-  }, [loaded, autoEnabled, autoIntervalSec])
+  }, [loaded, autoEnabled, autoIntervalSec, isFocusingRunning, isBreaking])
 
-  // 窗口卸载前结算当前自动追踪段
+  // 窗口卸载前结算当前自动追踪段与专注应用片段
   useEffect(() => {
-    const onLeave = () => { void useStore.getState().flushAuto() }
+    const onLeave = () => {
+      void useStore.getState().flushAuto()
+      useStore.getState().flushFocusAppSegment()
+    }
     window.addEventListener('beforeunload', onLeave)
     return () => window.removeEventListener('beforeunload', onLeave)
   }, [])
@@ -549,6 +557,7 @@ export function useGlobalTimers() {
     return api.onPowerEvent((evt) => {
       if (evt === 'suspend' || evt === 'lock-screen') {
         void useStore.getState().flushAuto()
+        useStore.getState().flushFocusAppSegment()
       }
     })
   }, [])

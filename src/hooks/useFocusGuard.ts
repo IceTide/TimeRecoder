@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { useStore } from '../store/useStore'
+import { useUIStore } from '../store/useUIStore'
 import { matchBlocked } from '../domain/focusGuard'
 import { isSelfWindow } from '../domain/classify'
 import { showToast } from '../store/useToastStore'
@@ -16,16 +17,18 @@ export function useFocusGuard() {
   const rules = useStore((s) => s.settings.focusGuardRules)
   const incrementDistraction = useStore((s) => s.incrementFocusDistraction)
 
-  const [lastHit, setLastHit] = useState<string | null>(null)
   const lastAlertRef = useRef<{ keyword: string; at: number } | null>(null)
 
   useEffect(() => {
-    setLastHit(null)
+    useUIStore.getState().setFocusGuardLastHit(null)
     lastAlertRef.current = null
   }, [focusSessionId])
 
   useEffect(() => {
-    if (!isRunning || !enabled) return
+    if (!isRunning || !enabled) {
+      if (!focusSessionId) useUIStore.getState().setFocusGuardLastHit(null)
+      return
+    }
     const activeRules = rules.filter((r) => r.enabled)
     if (!activeRules.length) return
 
@@ -55,7 +58,7 @@ export function useFocusGuard() {
         if (last && last.keyword === hit.keyword && now - last.at < 30_000) return
         lastAlertRef.current = { keyword: hit.keyword, at: now }
 
-        setLastHit(hit.keyword)
+        useUIStore.getState().setFocusGuardLastHit(hit.keyword)
         incrementDistraction()
         showToast(`专注守护：检测到「${hit.keyword}」，回到当前任务`, { variant: 'warning' })
         void window.electronAPI?.notify?.('专注守护', `检测到干扰：${hit.keyword}`)
@@ -64,6 +67,4 @@ export function useFocusGuard() {
 
     return () => window.clearInterval(timer)
   }, [focusSessionId, isRunning, enabled, intervalSec, rules, incrementDistraction])
-
-  return { lastHit }
 }

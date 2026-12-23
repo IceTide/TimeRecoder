@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { format } from 'date-fns'
 import {
-  CalendarDays, CheckCircle2, Clock, Coffee, Layers, ListTodo, Pause,
+  Activity, CalendarDays, CheckCircle2, Clock, Coffee, Layers, ListTodo, Pause,
   PenLine, PictureInPicture2, Play, Plus, Search, ShieldAlert, Square, X,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import { useTodayStart } from '../hooks/useTodayStart'
-import { useFocusGuard } from '../hooks/useFocusGuard'
 import { snoozeScheduleEvent } from '../hooks/useGlobalTimers'
 import GroupedSelect from '../components/GroupedSelect'
 import SoundscapeCard from '../components/SoundscapeCard'
@@ -16,6 +15,7 @@ import FocusDial from '../components/FocusDial'
 import { MiniRing, SplitDuration, StreakDots } from '../components/DataVisuals'
 import { buildTaskOptionGroups, FREE_FOCUS_VALUE } from '../domain/taskGroups'
 import { calcEventFocusMinutes } from '../domain/scheduleTrigger'
+import { formatFocusAppSummary } from '../domain/focusApps'
 import { computeFocusStreaks, recentActiveDays } from '../domain/streak'
 import {
   CATEGORY_COLOR, CATEGORY_LABEL, CATEGORY_LIST, fmtClock, fmtDate,
@@ -72,7 +72,7 @@ export default function FocusPage() {
   const setDueEventPrompt = useUIStore((s) => s.setDueEventPrompt)
   const seedDemoData = useStore((s) => s.seedDemoData)
   const todayStart = useTodayStart()
-  const { lastHit } = useFocusGuard()
+  const lastHit = useUIStore((s) => s.focusGuardLastHit)
 
   const [mode, setMode] = useState<FocusMode>('countdown')
   const [preset, setPreset] = useState(settings.focusPresets[0] || 25)
@@ -364,6 +364,14 @@ export default function FocusPage() {
               {completedBanner.status === 'completed' ? '本轮专注已完成' : '本轮已记录'}
             </span>
             <span className="focus-banner-dur tabular">· {fmtDuration(completedBanner.durationSec)}</span>
+            {completedBanner.appBreakdown && completedBanner.appBreakdown.length > 0 && (
+              <span
+                className="focus-banner-apps truncate"
+                title={formatFocusAppSummary(completedBanner.appBreakdown, 8)}
+              >
+                · {formatFocusAppSummary(completedBanner.appBreakdown, 3)}
+              </span>
+            )}
           </div>
           <div className="focus-banner-actions">
             <button className="btn sm" onClick={() => startBreak('short')}>
@@ -679,6 +687,19 @@ export default function FocusPage() {
                     </>
                   )}
                 </div>
+
+                {focus && settings.autoEnabled && (focus.activeAppSegment || focus.appUsage.length > 0) && (
+                  <div
+                    className="focus-live-apps truncate"
+                    title={formatFocusAppSummary(focus.appUsage, 8) || focus.activeAppSegment?.app}
+                  >
+                    <Activity size={12} strokeWidth={1.75} />
+                    <span className="truncate">
+                      {focus.activeAppSegment ? `应用采集：${focus.activeAppSegment.app}` : '应用采集'}
+                      {focus.appUsage.length > 0 ? ` · ${formatFocusAppSummary(focus.appUsage, 2)}` : ''}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -942,6 +963,14 @@ export default function FocusPage() {
                         <div className="bento-log-time tabular">
                           {fmtTime(entry.startAt)} — {fmtTime(entry.endAt)} · {CATEGORY_LABEL[entry.category]}
                         </div>
+                        {entry.appBreakdown && entry.appBreakdown.length > 0 && (
+                          <div
+                            className="bento-log-apps truncate"
+                            title={formatFocusAppSummary(entry.appBreakdown, 8)}
+                          >
+                            应用：{formatFocusAppSummary(entry.appBreakdown, 3)}
+                          </div>
+                        )}
                       </div>
                       <span className="bento-log-dur mono tabular">{fmtDurationShort(entry.durationSec)}</span>
                     </div>

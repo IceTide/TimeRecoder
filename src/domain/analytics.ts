@@ -1,6 +1,7 @@
 import { addDays, endOfDay, endOfWeek, startOfDay, startOfWeek } from 'date-fns'
 import type { FocusSession, Project, Task, TimeCategory, TimeEntry } from '../types'
 import { CATEGORY_LABEL, CATEGORY_LIST, fmtDate, fmtDuration, fmtCurrency } from './time'
+import { formatFocusAppSummary } from './focusApps'
 
 export type RangeKey = 'today' | 'week' | 'month' | 'lastMonth' | 'last30' | 'custom' | 'all'
 
@@ -544,7 +545,7 @@ function escapeCsvCell(value: string | number): string {
 export function entriesToCsv(entries: TimeEntry[], projects: Project[], tasks: Task[]): string {
   const projMap = new Map(projects.filter((p) => p.id !== undefined).map((p) => [p.id!, p.name]))
   const taskMap = new Map(tasks.filter((t) => t.id !== undefined).map((t) => [t.id!, t.title]))
-  const header = ['开始时间', '结束时间', '时长(分钟)', '类别', '项目', '任务', '来源', '备注']
+  const header = ['开始时间', '结束时间', '时长(分钟)', '类别', '项目', '任务', '来源', '应用明细', '备注']
   const rows = entries
     .slice()
     .sort((a, b) => b.startAt - a.startAt)
@@ -556,6 +557,7 @@ export function entriesToCsv(entries: TimeEntry[], projects: Project[], tasks: T
       e.projectId !== undefined ? (projMap.get(e.projectId) ?? '') : '',
       e.taskId !== undefined ? (taskMap.get(e.taskId) ?? '') : '',
       e.source === 'focus' ? '专注' : e.source === 'manual' ? '手动' : '自动',
+      e.appBreakdown?.length ? formatFocusAppSummary(e.appBreakdown, 8) : (e.sourceApp ?? ''),
       e.note ?? '',
     ])
   return [header, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')

@@ -6,6 +6,10 @@ import {
   type ClassifyCorrection, type CorrectionInput, type LearnedRule,
 } from '../domain/smartClassify'
 import { DEFAULT_BLOCK_RULES, DEFAULT_GUARD_INTERVAL_SEC, sanitizeBlockRules } from '../domain/focusGuard'
+import {
+  closeActiveAppSegment, finalizeFocusAppBreakdown, MAX_FOCUS_APP_SEGMENT_MS,
+  sanitizeFocusAppSegment, sanitizeFocusAppUsage, type FocusAppSegment,
+} from '../domain/focusApps'
 import { DEFAULT_WRITE_TIME, isValidWriteTime } from '../domain/obsidianLog'
 import { newSubtaskId, nextOccurrence } from '../domain/taskInput'
 import { ACCENT_STORAGE_KEY, AUTO_STORAGE_KEY, FOCUS_STORAGE_KEY, THEME_STORAGE_KEY } from '../domain/storageKeys'
@@ -17,6 +21,7 @@ import type {
   CalendarEvent,
   ClassifyRule,
   FloatingWidgetStyle,
+  FocusAppUsage,
   FocusMode,
   FocusSession,
   ObsidianConfig,
@@ -85,6 +90,8 @@ interface PersistedFocus {
   pauseCount: number
   sessionNote: string
   distractionCount: number
+  appUsage: FocusAppUsage[]
+  activeAppSegment: FocusAppSegment | null
 }
 
 export interface FocusState extends PersistedFocus {
@@ -107,6 +114,7 @@ export interface CompletedBanner {
   status: 'completed' | 'aborted'
   completedAt: number
   distractionCount: number
+  appBreakdown?: FocusAppUsage[]
 }
 
 export interface AutoSegment {
@@ -159,6 +167,8 @@ function loadPersistedFocus(): PersistedFocus | null {
       pauseCount: Number.isFinite(parsed.pauseCount) ? parsed.pauseCount! : 0,
       sessionNote: typeof parsed.sessionNote === 'string' ? parsed.sessionNote : '',
       distractionCount: Number.isFinite(parsed.distractionCount) ? parsed.distractionCount! : 0,
+      appUsage: sanitizeFocusAppUsage(parsed.appUsage),
+      activeAppSegment: sanitizeFocusAppSegment(parsed.activeAppSegment),
     }
   } catch {
     return null
@@ -349,6 +359,7 @@ interface State {
 
   pollAuto: () => Promise<void>
   flushAuto: () => Promise<void>
+  flushFocusAppSegment: () => void
   prepareShutdown: () => Promise<void>
 
   recordCorrection: (input: CorrectionInput) => Promise<void>
@@ -443,8 +454,14 @@ export const useStore = create<State>((set, get) => ({
     if (patch.autoEnabled === false && get().autoCurrent) {
       await get().flushAuto()
     }
+    if (patch.autoEnabled === false && get().focus?.activeAppSegment) {
+      get().flushFocusAppSegment()
+    }
     if (patch.autoRules !== undefined && get().autoCurrent) {
       await get().flushAuto()
+    }
+    if (patch.autoRules !== undefined && get().focus?.activeAppSegment) {
+      get().flushFocusAppSegment()
     }
   },
 
@@ -646,6 +663,8 @@ export const useStore = create<State>((set, get) => ({
         pauseCount: 0,
         sessionNote: '',
         distractionCount: 0,
+        appUsage: [],
+        activeAppSegment: null,
       }
       savePersistedFocus(pf)
       set((s) => ({
@@ -670,8 +689,16 @@ export const useStore = create<State>((set, get) => ({
   pauseFocus: () => {
     const f = get().focus
     if (!f || f.segmentStartAt === null) return
-    const accumulatedSec = f.accumulatedSec + (Date.now() - f.segmentStartAt) / 1000
-    const next: PersistedFocus = { ...f, accumulatedSec, segmentStartAt: null }
+    const now = Date.now()
+    const accumulatedSec = f.accumulatedSec + (now - f.segmentStartAt) / 1000
+    const appUsage = closeActiveAppSegment(f.appUsage, f.activeAppSegment, now)
+    const next: PersistedFocus = {
+      ...f,
+      accumulatedSec,
+      segmentStartAt: null,
+      appUsage,
+      activeAppSegment: null,
+    }
     savePersistedFocus(next)
     set({ focus: { ...next, elapsedSec: accumulatedSec } })
   },
@@ -731,6 +758,13 @@ export const useStore = create<State>((set, get) => ({
       const task = f.taskId !== undefined ? get().tasks.find((t) => t.id === f.taskId) : undefined
       const projectId = f.projectId ?? task?.projectId
       const customNote = f.sessionNote.trim()
+      const rawBreakdown = finalizeFocusAppBreakdown(
+        f.appUsage,
+        f.activeAppSegment,
+        wallEndAt,
+        Math.round(bookedSec),
+      )
+      const appBreakdown = rawBreakdown.length > 0 ? rawBreakdown : undefined
 
       savePersistedFocus(null)
       set({ focus: null })
@@ -741,11 +775,20 @@ export const useStore = create<State>((set, get) => ({
         pauseCount: f.pauseCount,
         note: customNote || undefined,
         distractionCount: f.distractionCount,
+        appBreakdown,
       })
       set((s) => ({
         sessions: s.sessions.map((ss) =>
           ss.id === f.sessionId
-            ? { ...ss, endAt, status, pauseCount: f.pauseCount, note: customNote || undefined, distractionCount: f.distractionCount }
+            ? {
+                ...ss,
+                endAt,
+                status,
+                pauseCount: f.pauseCount,
+                note: customNote || undefined,
+                distractionCount: f.distractionCount,
+                appBreakdown,
+              }
             : ss,
         ),
       }))
@@ -767,6 +810,7 @@ export const useStore = create<State>((set, get) => ({
               ? `专注 ${Math.max(1, Math.round(bookedSec / 60))} 分钟`
               : `专注中断 · 实际 ${Math.max(1, Math.round(bookedSec / 60))} 分钟`),
           createdAt: Date.now(),
+          appBreakdown,
         }
         const entryId = (await repo.addEntry(entry)) as number
         set((s) => ({ entries: [...s.entries, { ...entry, id: entryId }] }))
@@ -795,6 +839,7 @@ export const useStore = create<State>((set, get) => ({
             status,
             completedAt: endAt,
             distractionCount: f.distractionCount,
+            appBreakdown,
           },
         })
       }
@@ -837,8 +882,10 @@ export const useStore = create<State>((set, get) => ({
   },
 
   startBreak: (kind) => {
+    if (get().autoCurrent) void get().flushAuto()
     const { shortBreakMin, longBreakMin } = get().settings
     set({
+      autoIdle: false,
       breakTimer: {
         kind,
         plannedMin: kind === 'long' ? longBreakMin : shortBreakMin,
@@ -884,9 +931,23 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
+  flushFocusAppSegment: () => {
+    const f = get().focus
+    if (!f || !f.activeAppSegment) return
+    const appUsage = closeActiveAppSegment(f.appUsage, f.activeAppSegment, Date.now())
+    const next: PersistedFocus = {
+      ...f,
+      appUsage,
+      activeAppSegment: null,
+    }
+    savePersistedFocus(next)
+    set({ focus: toFocusState(next) })
+  },
+
   prepareShutdown: async () => {
     shuttingDown = true
     if (get().autoCurrent) await get().flushAuto()
+    get().flushFocusAppSegment()
   },
 
   pollAuto: async () => {
@@ -894,8 +955,95 @@ export const useStore = create<State>((set, get) => ({
     autoPolling = true
     try {
       const state = get()
-      if (state.focus) {
+      // 休息期间：结算并暂停自动采集
+      if (state.breakTimer) {
         if (state.autoCurrent) await get().flushAuto()
+        if (state.autoIdle) set({ autoIdle: false })
+        return
+      }
+
+      // 专注暂停期间：结算当前应用片段并暂停采集
+      if (state.focus && state.focus.segmentStartAt === null) {
+        get().flushFocusAppSegment()
+        if (state.autoCurrent) await get().flushAuto()
+        return
+      }
+
+      // 专注进行中：仅写入本次专注的应用组成明细，不写独立 auto 时间条目（防止双计工时）
+      if (state.focus) {
+        const focusSessionId = state.focus.sessionId
+        if (state.autoCurrent) await get().flushAuto()
+
+        let info: { app: string; title: string; idleSec: number } = { app: '', title: '', idleSec: 0 }
+        try {
+          const raw = await window.electronAPI?.activeWindowInfo?.()
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<{ app: string; title: string; idleSec: number }>
+            info = {
+              app: String(parsed.app ?? ''),
+              title: String(parsed.title ?? ''),
+              idleSec: Number.isFinite(parsed.idleSec) ? Number(parsed.idleSec) : 0,
+            }
+          }
+        } catch {
+          info = { app: '', title: '', idleSec: 0 }
+        }
+
+        const after = get()
+        if (
+          !after.settings.autoEnabled ||
+          after.breakTimer ||
+          !after.focus ||
+          after.focus.sessionId !== focusSessionId
+        ) {
+          return
+        }
+        if (after.focus.segmentStartAt === null) {
+          get().flushFocusAppSegment()
+          return
+        }
+
+        const idleThreshold = after.settings.autoIdlePauseSec
+        if (idleThreshold > 0 && info.idleSec >= idleThreshold) {
+          get().flushFocusAppSegment()
+          if (!after.autoIdle) set({ autoIdle: true })
+          return
+        }
+        if (after.autoIdle) set({ autoIdle: false })
+
+        const app = info.app.trim()
+        const title = info.title.trim()
+        if ((!app && !title) || isSelfWindow(app, title)) {
+          get().flushFocusAppSegment()
+          return
+        }
+
+        const category = classifyWindow(app, title, after.settings.autoRules)
+        const now = Date.now()
+        const active = after.focus.activeAppSegment
+        if (active) {
+          const sameApp = active.app.toLowerCase() === app.toLowerCase()
+          const sameCat = active.category === category
+          const tooLong = now - active.startAt >= MAX_FOCUS_APP_SEGMENT_MS
+          if (sameApp && sameCat && !tooLong) {
+            const next: PersistedFocus = {
+              ...after.focus,
+              activeAppSegment: { ...active, title },
+            }
+            savePersistedFocus(next)
+            set({ focus: toFocusState(next) })
+            return
+          }
+        }
+
+        const appUsage = closeActiveAppSegment(after.focus.appUsage, active, now)
+        const next: PersistedFocus = {
+          ...after.focus,
+          appUsage,
+          activeAppSegment: { app, title, category, startAt: now },
+        }
+        savePersistedFocus(next)
+        set({ focus: toFocusState(next) })
         return
       }
 
@@ -915,7 +1063,7 @@ export const useStore = create<State>((set, get) => ({
       }
 
       const after = get()
-      if (!after.settings.autoEnabled || after.focus) {
+      if (!after.settings.autoEnabled || after.focus || after.breakTimer) {
         if (after.autoCurrent) await get().flushAuto()
         return
       }

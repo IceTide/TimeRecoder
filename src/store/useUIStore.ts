@@ -24,6 +24,7 @@ interface UIState {
   sidebarCollapsed: boolean
   editingProjectId: number | 'new' | null
   dueEventPrompt: DueEventPrompt | null
+  focusGuardLastHit: string | null
   navigate: (route: ViewRoute) => void
   setAnalyticsTab: (tab: AnalyticsTab, clientProjectId?: number | 'all') => void
   setSettingsSection: (section: SettingsSection) => void
@@ -32,6 +33,7 @@ interface UIState {
   setMiniMode: (enabled: boolean) => void
   setFloatingPreviewOpen: (open: boolean) => void
   setDueEventPrompt: (prompt: DueEventPrompt | null) => void
+  setFocusGuardLastHit: (keyword: string | null) => void
   toggleFloating: () => Promise<void>
   toggleMiniMode: () => Promise<void>
   toggleSidebar: () => void
@@ -56,6 +58,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   sidebarCollapsed: readInitialCollapsed(),
   editingProjectId: null,
   dueEventPrompt: null,
+  focusGuardLastHit: null,
 
   navigate: (route) => set({ route }),
 
@@ -75,6 +78,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   setMiniMode: (enabled) => set({ miniMode: enabled }),
   setFloatingPreviewOpen: (open) => set({ floatingPreviewOpen: open }),
   setDueEventPrompt: (prompt) => set({ dueEventPrompt: prompt }),
+  setFocusGuardLastHit: (keyword) => set({ focusGuardLastHit: keyword }),
   toggleFloating: async () => {
     const api = window.electronAPI
     if (api?.toggleFloatingWindow) {

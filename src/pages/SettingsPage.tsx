@@ -43,6 +43,8 @@ export default function SettingsPage() {
   const settings = useStore((s) => s.settings)
   const autoCurrent = useStore((s) => s.autoCurrent)
   const autoIdle = useStore((s) => s.autoIdle)
+  const focus = useStore((s) => s.focus)
+  const breakTimer = useStore((s) => s.breakTimer)
   const entries = useStore((s) => s.entries)
   const projects = useStore((s) => s.projects)
   const tasks = useStore((s) => s.tasks)
@@ -465,7 +467,7 @@ export default function SettingsPage() {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div>
                     <div className="card-title"><ShieldCheck size={16} style={{ color: 'var(--accent)' }} />专注守护</div>
-                    <div className="card-sub">非侵入式干扰提醒：命中关键词时弹窗提示，不强制拦截</div>
+                    <div className="card-sub">全局后台非侵入式干扰提醒：切换页面或最小化后仍生效，命中关键词时弹窗提示</div>
                   </div>
                   <button
                     className={`switch ${settings.focusGuardEnabled ? 'on' : ''}`}
@@ -530,11 +532,19 @@ export default function SettingsPage() {
                   <div className="card-sub">
                     {!isWin
                       ? '当前系统暂不支持前台窗口采集（仅 Windows）'
-                      : autoIdle
-                        ? '检测到长时间无操作，已自动暂停采集'
-                        : autoCurrent
-                          ? `正在追踪：${autoCurrent.app} · ${CATEGORY_LABEL[autoCurrent.category]}`
-                          : '后台常驻低开销采样，专注期间与锁屏时自动结算暂停'}
+                      : breakTimer
+                        ? '休息期间已暂停采集，避免将休息时间计入日常记录'
+                        : focus && settings.autoEnabled
+                          ? focus.segmentStartAt === null
+                            ? '专注已暂停，应用采集同步暂停'
+                            : focus.activeAppSegment
+                              ? `专注中仅采集应用明细（不重复计工时）：${focus.activeAppSegment.app}`
+                              : '专注中仅采集应用明细，不重复累计总时长'
+                          : autoIdle
+                            ? '检测到长时间无操作，已自动暂停采集'
+                            : autoCurrent
+                              ? `正在追踪：${autoCurrent.app} · ${CATEGORY_LABEL[autoCurrent.category]}`
+                              : '后台低开销采样：专注时仅记应用明细不双计，休息与锁屏时自动暂停'}
                   </div>
                 </div>
                 <button
