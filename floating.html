@@ -14,6 +14,19 @@
           a === 'indigo' || a === 'mist' || a === 'cyan' || a === 'emerald' || a === 'amber'
             ? a
             : 'indigo'
+        var go = parseInt(localStorage.getItem('tr_glass_opacity') || '60', 10)
+        if (!isFinite(go)) go = 60
+        go = Math.max(25, Math.min(92, go))
+        var ga = go / 100
+        var rs = document.documentElement.style
+        var fmtA = function (v) { return Math.min(0.96, Math.max(0.15, v)).toFixed(2) }
+        rs.setProperty('--glass-alpha', fmtA(ga))
+        rs.setProperty('--glass-alpha-hero', fmtA(ga + 0.04))
+        rs.setProperty('--glass-alpha-strong', fmtA(ga + 0.22))
+        rs.setProperty('--glass-alpha-topbar', fmtA(ga + 0.12))
+        rs.setProperty('--glass-alpha-resize', fmtA(Math.min(0.95, ga + 0.18)))
+        rs.setProperty('--glass-alpha-float-dark', fmtA(ga + 0.16))
+        rs.setProperty('--glass-alpha-float-light', fmtA(ga + 0.12))
       } catch (e) {
         document.documentElement.dataset.theme = 'dark'
         document.documentElement.dataset.accent = 'indigo'

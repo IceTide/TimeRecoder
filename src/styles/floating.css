@@ -139,7 +139,7 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  background-image: var(--frost-grain), linear-gradient(0deg, rgba(30, 30, 34, 0.76), rgba(30, 30, 34, 0.76));
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(30, 30, 34, var(--glass-alpha-float-dark)), rgba(30, 30, 34, var(--glass-alpha-float-dark)));
   background-repeat: repeat, no-repeat;
   background-size: 140px 140px, 100% 100%;
   backdrop-filter: blur(44px) saturate(108%);
@@ -227,7 +227,7 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
 }
 
 [data-theme='light'] .rize-pill {
-  background-image: var(--frost-grain), linear-gradient(0deg, rgba(250, 250, 252, 0.72), rgba(250, 250, 252, 0.72));
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(250, 250, 252, var(--glass-alpha-float-light)), rgba(250, 250, 252, var(--glass-alpha-float-light)));
   background-repeat: repeat, no-repeat;
   background-size: 140px 140px, 100% 100%;
   backdrop-filter: blur(44px) saturate(108%);
@@ -359,7 +359,7 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
   width: 248px;
   padding: 8px 9px 8px 11px;
   border-radius: 14px;
-  background-image: var(--frost-grain), linear-gradient(0deg, rgba(30, 30, 34, 0.76), rgba(30, 30, 34, 0.76));
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(30, 30, 34, var(--glass-alpha-float-dark)), rgba(30, 30, 34, var(--glass-alpha-float-dark)));
   background-repeat: repeat, no-repeat;
   background-size: 140px 140px, 100% 100%;
   backdrop-filter: blur(44px) saturate(108%);
@@ -371,7 +371,7 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
 }
 
 [data-theme='light'] .rize-upcoming {
-  background-image: var(--frost-grain), linear-gradient(0deg, rgba(250, 250, 252, 0.72), rgba(250, 250, 252, 0.72));
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(250, 250, 252, var(--glass-alpha-float-light)), rgba(250, 250, 252, var(--glass-alpha-float-light)));
   background-repeat: repeat, no-repeat;
   background-size: 140px 140px, 100% 100%;
   backdrop-filter: blur(44px) saturate(108%);
@@ -443,7 +443,7 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
   width: 248px;
   padding: 9px 12px;
   border-radius: 16px;
-  background-image: var(--frost-grain), linear-gradient(0deg, rgba(30, 30, 34, 0.76), rgba(30, 30, 34, 0.76));
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(30, 30, 34, var(--glass-alpha-float-dark)), rgba(30, 30, 34, var(--glass-alpha-float-dark)));
   background-repeat: repeat, no-repeat;
   background-size: 140px 140px, 100% 100%;
   backdrop-filter: blur(44px) saturate(108%);
@@ -461,7 +461,7 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
 }
 
 [data-theme='light'] .rize-menu {
-  background-image: var(--frost-grain), linear-gradient(0deg, rgba(250, 250, 252, 0.72), rgba(250, 250, 252, 0.72));
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(250, 250, 252, var(--glass-alpha-float-light)), rgba(250, 250, 252, var(--glass-alpha-float-light)));
   background-repeat: repeat, no-repeat;
   background-size: 140px 140px, 100% 100%;
   backdrop-filter: blur(44px) saturate(108%);

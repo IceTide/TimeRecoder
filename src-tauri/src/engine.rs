@@ -157,6 +157,9 @@ fn default_theme() -> String {
 fn default_accent() -> String {
     "indigo".to_string()
 }
+fn default_glass_opacity() -> i64 {
+    60
+}
 fn default_widget_style() -> String {
     "timer".to_string()
 }
@@ -230,6 +233,8 @@ pub struct EngineSettings {
     pub theme: String,
     #[serde(default = "default_accent")]
     pub accent: String,
+    #[serde(default = "default_glass_opacity")]
+    pub glass_opacity: i64,
     #[serde(default = "default_widget_style")]
     pub floating_widget_style: String,
     #[serde(default)]
@@ -283,6 +288,7 @@ impl Default for EngineSettings {
         Self {
             theme: default_theme(),
             accent: default_accent(),
+            glass_opacity: default_glass_opacity(),
             floating_widget_style: default_widget_style(),
             floating_auto_hide: false,
             focus_presets: default_focus_presets(),
@@ -1236,6 +1242,7 @@ impl EngineInner {
             "progress": progress,
             "theme": self.context.settings.theme,
             "accent": self.context.settings.accent,
+            "glassOpacity": self.context.settings.glass_opacity.clamp(25, 92),
             "defaultMin": default_min,
             "todayFocusSec": today_focus_sec,
             "dailyFocusGoalMin": daily_goal_min,
@@ -1558,10 +1565,11 @@ impl EngineInner {
         let floating_payload = self.build_floating_payload(now, &tray);
         let float_emit = if floating_open {
             let fk = format!(
-                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                 tray_key,
                 floating_payload["theme"].as_str().unwrap_or(""),
                 floating_payload["accent"].as_str().unwrap_or(""),
+                floating_payload["glassOpacity"].as_i64().unwrap_or(60),
                 floating_payload["todayFocusSec"].as_i64().unwrap_or(0),
                 floating_payload["todayGoalPct"].as_i64().unwrap_or(0),
                 floating_payload["overdueBreak"].as_bool().unwrap_or(false),

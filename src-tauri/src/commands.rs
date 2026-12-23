@@ -57,6 +57,7 @@ impl AppState {
             "progress": 0,
             "theme": "dark",
             "accent": "indigo",
+            "glassOpacity": 60,
             "defaultMin": 25,
             "todayFocusSec": 0,
             "dailyFocusGoalMin": 120,

@@ -96,6 +96,7 @@ export function buildFloatingPayload(
   const base = {
     theme: cur.settings.theme,
     accent: cur.settings.accent,
+    glassOpacity: cur.settings.glassOpacity,
     defaultMin,
     todayFocusSec,
     dailyFocusGoalMin,
@@ -235,7 +236,7 @@ export function useGlobalTimers() {
     }
     if (!needFloating) return
     const payload = trayPayload as FloatingStatePayload
-    const floatKey = `${trayKey}|${payload.theme}|${payload.accent}|${payload.todayFocusSec}|${payload.todayGoalPct}|${payload.overdueBreak}|${payload.upcomingEvent?.id ?? ''}:${payload.upcomingEvent?.type ?? ''}:${payload.upcomingEvent?.plannedMin ?? ''}:${payload.upcomingEvent?.minsUntil ?? ''}:${payload.upcomingEvent?.isLive ?? ''}|${payload.widgetStyle}|${payload.autoHideOnHover}|${payload.ambientOn}|${payload.ambientSceneLabel}|${payload.presets.join(',')}`
+    const floatKey = `${trayKey}|${payload.theme}|${payload.accent}|${payload.glassOpacity ?? 60}|${payload.todayFocusSec}|${payload.todayGoalPct}|${payload.overdueBreak}|${payload.upcomingEvent?.id ?? ''}:${payload.upcomingEvent?.type ?? ''}:${payload.upcomingEvent?.plannedMin ?? ''}:${payload.upcomingEvent?.minsUntil ?? ''}:${payload.upcomingEvent?.isLive ?? ''}|${payload.widgetStyle}|${payload.autoHideOnHover}|${payload.ambientOn}|${payload.ambientSceneLabel}|${payload.presets.join(',')}`
     if (floatKey !== lastFloatKeyRef.current) {
       lastFloatKeyRef.current = floatKey
       api.syncFloatingState?.(payload)

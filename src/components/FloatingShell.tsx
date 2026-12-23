@@ -3,6 +3,7 @@ import {
   ChevronDown, Maximize2, Pause, Play, Plus, Radio, Square, X,
 } from 'lucide-react'
 import { fmtDurationShort } from '../domain/time'
+import { applyGlassOpacityToDom } from '../domain/glass'
 import type { FloatingCommand, FloatingStatePayload, FloatingWidgetStyle } from '../types'
 
 const STYLE_OPTIONS: { id: FloatingWidgetStyle; label: string }[] = [
@@ -92,6 +93,7 @@ export const DEFAULT_FLOATING_STATE: FloatingStatePayload = {
   progress: 0,
   theme: 'dark',
   accent: 'indigo',
+  glassOpacity: 60,
   defaultMin: 25,
   todayFocusSec: 0,
   dailyFocusGoalMin: 120,
@@ -709,6 +711,7 @@ export function StandaloneFloatingWidget() {
       setState(next)
       document.documentElement.dataset.theme = next.theme
       document.documentElement.dataset.accent = next.accent
+      applyGlassOpacityToDom(next.glassOpacity ?? 60)
     }
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1') {
       apply(state)

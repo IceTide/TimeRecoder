@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   Activity, BookOpen, Database, Download, FolderOpen, Info, Keyboard, Moon, Palette,
   Plus, RotateCcw, ShieldCheck, SlidersHorizontal, Sun, Timer, Trash2, Upload, Volume2,
@@ -14,6 +14,9 @@ import { learnedRuleKey, learnRules } from '../domain/smartClassify'
 import { entriesToCsv } from '../domain/analytics'
 import { exportReport } from '../domain/reportExport'
 import { playCompletionChime } from '../domain/ambientSound'
+import {
+  applyGlassOpacityToDom, DEFAULT_GLASS_OPACITY, MAX_GLASS_OPACITY, MIN_GLASS_OPACITY,
+} from '../domain/glass'
 import { CATEGORY_LABEL, CATEGORY_LIST } from '../domain/time'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
@@ -73,8 +76,42 @@ export default function SettingsPage() {
   const [confirmReset, setConfirmReset] = useState(false)
   const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null)
   const [migratingStorage, setMigratingStorage] = useState(false)
+  const [glassOpacityDraft, setGlassOpacityDraft] = useState(settings.glassOpacity)
+  const glassOpacityTimerRef = useRef<number | null>(null)
   const isTauri = Boolean(window.electronAPI?.isTauri)
   const isWin = /win/i.test(navigator.platform || navigator.userAgent)
+
+  useEffect(() => {
+    setGlassOpacityDraft(settings.glassOpacity)
+  }, [settings.glassOpacity])
+
+  useEffect(() => () => {
+    if (glassOpacityTimerRef.current !== null) {
+      window.clearTimeout(glassOpacityTimerRef.current)
+    }
+  }, [])
+
+  const previewGlassOpacity = (val: number) => {
+    setGlassOpacityDraft(val)
+    applyGlassOpacityToDom(val)
+    if (glassOpacityTimerRef.current !== null) {
+      window.clearTimeout(glassOpacityTimerRef.current)
+    }
+    glassOpacityTimerRef.current = window.setTimeout(() => {
+      glassOpacityTimerRef.current = null
+      void updateSettings({ glassOpacity: val })
+    }, 140)
+  }
+
+  const commitGlassOpacity = (val: number) => {
+    if (glassOpacityTimerRef.current !== null) {
+      window.clearTimeout(glassOpacityTimerRef.current)
+      glassOpacityTimerRef.current = null
+    }
+    setGlassOpacityDraft(val)
+    applyGlassOpacityToDom(val)
+    void updateSettings({ glassOpacity: val })
+  }
 
   useEffect(() => {
     window.electronAPI?.getVersion?.().then((v) => { if (v) setVersion(v) })
@@ -296,6 +333,42 @@ export default function SettingsPage() {
                     onClick={() => void updateSettings({ glassIntensity: 'high' })}
                   >
                     深度毛玻璃
+                  </button>
+                </div>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">毛玻璃透明度</div>
+                  <div className="setting-row-desc">调节卡片、侧边栏与悬浮窗的玻璃不透明度，左侧更通透、右侧更厚实</div>
+                </div>
+                <div className="glass-opacity-control">
+                  <span className="glass-opacity-edge">通透</span>
+                  <input
+                    type="range"
+                    className="glass-opacity-slider"
+                    min={MIN_GLASS_OPACITY}
+                    max={MAX_GLASS_OPACITY}
+                    step={1}
+                    value={glassOpacityDraft}
+                    aria-label="毛玻璃透明度"
+                    style={{
+                      '--vol-pct': `${((glassOpacityDraft - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY)) * 100}%`,
+                    } as CSSProperties}
+                    onChange={(e) => previewGlassOpacity(Number(e.target.value))}
+                    onPointerUp={(e) => commitGlassOpacity(Number((e.target as HTMLInputElement).value))}
+                    onKeyUp={(e) => commitGlassOpacity(Number((e.target as HTMLInputElement).value))}
+                    onBlur={(e) => commitGlassOpacity(Number(e.target.value))}
+                  />
+                  <span className="glass-opacity-edge">厚实</span>
+                  <span className="glass-opacity-val tabular">{glassOpacityDraft}%</span>
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    disabled={glassOpacityDraft === DEFAULT_GLASS_OPACITY}
+                    onClick={() => commitGlassOpacity(DEFAULT_GLASS_OPACITY)}
+                  >
+                    重置
                   </button>
                 </div>
               </div>

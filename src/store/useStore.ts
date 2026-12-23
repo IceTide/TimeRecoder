@@ -12,7 +12,11 @@ import {
 } from '../domain/focusApps'
 import { DEFAULT_WRITE_TIME, isValidWriteTime } from '../domain/obsidianLog'
 import { newSubtaskId, nextOccurrence } from '../domain/taskInput'
-import { ACCENT_STORAGE_KEY, AUTO_STORAGE_KEY, FOCUS_STORAGE_KEY, THEME_STORAGE_KEY } from '../domain/storageKeys'
+import {
+  ACCENT_STORAGE_KEY, AUTO_STORAGE_KEY, FOCUS_STORAGE_KEY, GLASS_OPACITY_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+} from '../domain/storageKeys'
+import { applyGlassOpacityToDom, clampGlassOpacity, DEFAULT_GLASS_OPACITY } from '../domain/glass'
 import { AMBIENT_SCENES, ambientEngine, playCompletionChime } from '../domain/ambientSound'
 import { buildDemoDataset } from '../domain/demoData'
 import { useUIStore } from './useUIStore'
@@ -56,6 +60,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   accent: 'indigo',
   enableParticles: true,
   glassIntensity: 'high',
+  glassOpacity: DEFAULT_GLASS_OPACITY,
   floatingWidgetStyle: 'timer',
   floatingAutoHide: false,
   focusPresets: [25, 50, 90],
@@ -143,17 +148,24 @@ export interface StartFocusOptions {
   customLabel?: string
 }
 
-export function applyThemeToDom(theme: ThemeMode, accent: AccentPreset, glassIntensity: 'standard' | 'high' = 'high'): void {
+export function applyThemeToDom(
+  theme: ThemeMode,
+  accent: AccentPreset,
+  glassIntensity: 'standard' | 'high' = 'high',
+  glassOpacity: number = DEFAULT_GLASS_OPACITY,
+): void {
   if (typeof document === 'undefined') return
   document.documentElement.dataset.theme = theme
   document.documentElement.dataset.accent = accent
   document.documentElement.dataset.glass = glassIntensity
+  const safeOpacity = applyGlassOpacityToDom(glassOpacity)
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) meta.setAttribute('content', theme === 'light' ? '#F2F2F5' : '#141416')
   window.electronAPI?.syncWindowTheme?.(theme)
   try {
     localStorage.setItem(THEME_STORAGE_KEY, theme)
     localStorage.setItem(ACCENT_STORAGE_KEY, accent)
+    localStorage.setItem(GLASS_OPACITY_STORAGE_KEY, String(safeOpacity))
   } catch {
     // ignore
   }
@@ -281,6 +293,7 @@ function parseSettings(rows: { key: string; value: unknown }[]): AppSettings {
     accent,
     enableParticles: get<boolean>('enableParticles', true) !== false,
     glassIntensity: get<string>('glassIntensity', 'high') === 'standard' ? 'standard' : 'high',
+    glassOpacity: clampGlassOpacity(get('glassOpacity', DEFAULT_GLASS_OPACITY)),
     floatingWidgetStyle,
     floatingAutoHide: get<boolean>('floatingAutoHide', false) === true,
     focusPresets: focusPresets.length ? focusPresets : [25, 50, 90],
@@ -404,6 +417,7 @@ export function buildEngineContextPayload(
     settings: {
       theme: s.theme,
       accent: s.accent,
+      glassOpacity: s.glassOpacity,
       floatingWidgetStyle: s.floatingWidgetStyle,
       floatingAutoHide: s.floatingAutoHide,
       focusPresets: s.focusPresets,
@@ -481,7 +495,7 @@ export const useStore = create<State>((set, get) => ({
       repo.getAllSettings(),
     ])
     const settings = parseSettings(settingsRows)
-    applyThemeToDom(settings.theme, settings.accent, settings.glassIntensity)
+    applyThemeToDom(settings.theme, settings.accent, settings.glassIntensity, settings.glassOpacity)
 
     const rowMap = new Map(settingsRows.map((r) => [r.key, r.value]))
 
@@ -560,6 +574,7 @@ export const useStore = create<State>((set, get) => ({
     if (patch.autoIntervalSec !== undefined) next.autoIntervalSec = clampNum(patch.autoIntervalSec, 10, 600, prev.autoIntervalSec)
     if (patch.autoMinSec !== undefined) next.autoMinSec = clampNum(patch.autoMinSec, 10, 600, prev.autoMinSec)
     if (patch.autoIdlePauseSec !== undefined) next.autoIdlePauseSec = clampNum(patch.autoIdlePauseSec, 0, 3600, prev.autoIdlePauseSec)
+    if (patch.glassOpacity !== undefined) next.glassOpacity = clampGlassOpacity(patch.glassOpacity, prev.glassOpacity)
     if (patch.focusGuardIntervalSec !== undefined) next.focusGuardIntervalSec = clampNum(patch.focusGuardIntervalSec, 2, 30, prev.focusGuardIntervalSec)
     if (patch.focusGuardRules !== undefined) next.focusGuardRules = sanitizeBlockRules(patch.focusGuardRules)
     if (patch.focusPresets !== undefined) {
@@ -569,8 +584,8 @@ export const useStore = create<State>((set, get) => ({
 
     set({ settings: next })
 
-    if (patch.theme !== undefined || patch.accent !== undefined || patch.glassIntensity !== undefined) {
-      applyThemeToDom(next.theme, next.accent, next.glassIntensity)
+    if (patch.theme !== undefined || patch.accent !== undefined || patch.glassIntensity !== undefined || patch.glassOpacity !== undefined) {
+      applyThemeToDom(next.theme, next.accent, next.glassIntensity, next.glassOpacity)
     }
 
     // 逐键写入 IndexedDB，兼容旧版单键结构

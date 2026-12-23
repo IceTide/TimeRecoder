@@ -164,6 +164,7 @@ export interface FloatingStatePayload {
   progress: number
   theme: ThemeMode
   accent: AccentPreset
+  glassOpacity?: number
   defaultMin: number
   projectName?: string
   projectColor?: string
@@ -199,6 +200,7 @@ export interface AppSettings {
   accent: AccentPreset
   enableParticles: boolean
   glassIntensity: GlassIntensity
+  glassOpacity: number
   floatingWidgetStyle: FloatingWidgetStyle
   floatingAutoHide: boolean
   focusPresets: number[]
@@ -241,6 +243,7 @@ export type SystemPowerEvent = 'suspend' | 'resume' | 'lock-screen' | 'unlock-sc
 export interface EngineSettingsPayload {
   theme: ThemeMode
   accent: AccentPreset
+  glassOpacity: number
   floatingWidgetStyle: FloatingWidgetStyle
   floatingAutoHide: boolean
   focusPresets: number[]
