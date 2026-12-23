@@ -17,6 +17,14 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
+pub struct ResetBool(pub Arc<AtomicBool>);
+
+impl Drop for ResetBool {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 pub struct AppState {
     pub window_state: Mutex<PersistedWindowState>,
     pub last_floating_state: Mutex<Value>,
@@ -29,6 +37,8 @@ pub struct AppState {
     pub quit_confirmed: Arc<AtomicBool>,
     pub ambient_playing: Arc<AtomicBool>,
     pub main_hide_gen: Arc<AtomicU64>,
+    pub creating_main: Arc<AtomicBool>,
+    pub creating_floating: Arc<AtomicBool>,
     pub pending_app_action: Mutex<Option<String>>,
 }
 
@@ -68,6 +78,8 @@ impl AppState {
             quit_confirmed: Arc::new(AtomicBool::new(false)),
             ambient_playing: Arc::new(AtomicBool::new(false)),
             main_hide_gen: Arc::new(AtomicU64::new(0)),
+            creating_main: Arc::new(AtomicBool::new(false)),
+            creating_floating: Arc::new(AtomicBool::new(false)),
             pending_app_action: Mutex::new(None),
         }
     }
@@ -131,7 +143,10 @@ pub fn show_main_window_with_action(app: &AppHandle, action: Option<&str>) {
         if let Some(act) = action {
             *state.pending_app_action.lock().unwrap() = Some(act.to_string());
         }
-        let _ = crate::create_main_window(app, true);
+        let app_bg = app.clone();
+        std::thread::spawn(move || {
+            let _ = crate::create_main_window(&app_bg, true);
+        });
     }
 }
 
@@ -160,18 +175,22 @@ pub fn persist_main_bounds(app: &AppHandle) {
         return;
     }
     let is_max = win.is_maximized().unwrap_or(false);
+    let bounds = if !is_max {
+        match (win.outer_position(), win.outer_size(), win.scale_factor()) {
+            (Ok(pos), Ok(sz), Ok(scale)) => Some((pos, sz, scale)),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let snapshot = {
         let mut ws = state.window_state.lock().unwrap();
         ws.is_maximized = Some(is_max);
-        if !is_max {
-            if let (Ok(pos), Ok(sz), Ok(scale)) =
-                (win.outer_position(), win.outer_size(), win.scale_factor())
-            {
-                ws.x = Some(pos.x);
-                ws.y = Some(pos.y);
-                ws.width = ((sz.width as f64) / scale).round().max(920.0) as u32;
-                ws.height = ((sz.height as f64) / scale).round().max(620.0) as u32;
-            }
+        if let Some((pos, sz, scale)) = bounds {
+            ws.x = Some(pos.x);
+            ws.y = Some(pos.y);
+            ws.width = ((sz.width as f64) / scale).round().max(920.0) as u32;
+            ws.height = ((sz.height as f64) / scale).round().max(620.0) as u32;
         }
         ws.clone()
     };
@@ -180,24 +199,33 @@ pub fn persist_main_bounds(app: &AppHandle) {
 
 pub fn begin_graceful_quit(app: &AppHandle) {
     let state = app.state::<AppState>();
-    state.is_quitting.store(true, Ordering::Relaxed);
+    state.is_quitting.store(true, Ordering::SeqCst);
+    floating::stop_drag_timer(app);
+    floating::stop_hover_watcher(app, false);
     persist_main_bounds(app);
     if let Some(fw) = app.get_webview_window(FLOATING_LABEL) {
         floating::persist_floating_bounds(app, &fw);
+        let _ = fw.destroy();
     }
     engine::prepare_shutdown(app);
-    if state.quit_confirmed.load(Ordering::Relaxed) || app.get_webview_window("main").is_none() {
+    if state.quit_confirmed.load(Ordering::SeqCst) || app.get_webview_window("main").is_none() {
         app.exit(0);
+        let _ = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(1500));
+            std::process::exit(0);
+        });
         return;
     }
     let _ = app.emit_to("main", "app-action", "prepare-quit");
     let app_fb = app.clone();
     let confirmed = state.quit_confirmed.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(1500));
-        if !confirmed.swap(true, Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(600));
+        if !confirmed.swap(true, Ordering::SeqCst) {
             app_fb.exit(0);
         }
+        std::thread::sleep(Duration::from_millis(1400));
+        std::process::exit(0);
     });
 }
 
@@ -205,7 +233,7 @@ pub fn handle_tray_menu_event(app: &AppHandle, id: &str) {
     match id {
         "toggle-win" => toggle_main_window(app),
         "toggle-float" => {
-            floating::toggle_floating(app, None, false);
+            floating::toggle_floating_blocking(app, None, false);
         }
         "start-focus" => {
             engine::start_focus_default(app);
@@ -321,12 +349,17 @@ pub fn set_mini_mode(app: AppHandle, state: State<AppState>, enabled: bool) -> b
 }
 
 #[tauri::command]
-pub fn toggle_floating_window(
+pub async fn toggle_floating_window(
     app: AppHandle,
     show: Option<bool>,
     inactive: Option<bool>,
 ) -> bool {
-    floating::toggle_floating(&app, show, inactive.unwrap_or(false))
+    let inact = inactive.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        floating::toggle_floating_blocking(&app, show, inact)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -358,73 +391,83 @@ pub fn get_floating_state(state: State<AppState>) -> Value {
 }
 
 #[tauri::command]
-pub fn send_floating_command(app: AppHandle, state: State<AppState>, cmd: Value) {
-    let cmd_type = cmd.get("type").and_then(|v| v.as_str()).unwrap_or("");
-    match cmd_type {
-        "show-main" => show_main_window(&app),
-        "close-floating" => {
-            floating::toggle_floating(&app, Some(false), false);
-        }
-        "start" => {
-            let planned_min = cmd.get("plannedMin").and_then(|v| v.as_i64());
-            let task_id = cmd.get("taskId").and_then(|v| v.as_i64());
-            let project_id = cmd.get("projectId").and_then(|v| v.as_i64());
-            let custom_label = cmd.get("label").and_then(|v| v.as_str()).map(|s| s.to_string());
-            let _ = engine::start_focus(
-                &app,
-                StartFocusOptions {
-                    mode: Some("countdown".to_string()),
-                    planned_min,
-                    task_id,
-                    project_id,
-                    custom_label,
-                },
-            );
-        }
-        "start-break" => {
-            let kind = cmd.get("kind").and_then(|v| v.as_str()).unwrap_or("short");
-            let _ = engine::start_break(&app, kind);
-        }
-        "pause" => {
-            let _ = engine::pause_focus(&app);
-        }
-        "resume" => {
-            let _ = engine::resume_focus(&app);
-        }
-        "extend" => {
-            let minutes = cmd.get("minutes").and_then(|v| v.as_i64()).unwrap_or(5);
-            let _ = engine::extend_focus(&app, minutes);
-        }
-        "finish" => {
-            let _ = engine::finish_focus(&app, "aborted");
-        }
-        "skip-break" => {
-            let _ = engine::skip_break(&app);
-        }
-        "set-style" => {
-            let style = cmd.get("style").and_then(|v| v.as_str()).unwrap_or("timer");
-            engine::set_floating_style(&app, style.to_string());
-        }
-        "set-auto-hide" => {
-            let enabled = cmd
-                .get("enabled")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            engine::set_floating_auto_hide(&app, enabled);
-        }
-        "toggle-ambient" => {
-            if app.get_webview_window("main").is_some() {
+pub async fn send_floating_command(app: AppHandle, cmd: Value) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let cmd_type = cmd.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        match cmd_type {
+            "show-main" => show_main_window(&app),
+            "close-floating" => {
+                floating::toggle_floating_blocking(&app, Some(false), false);
+            }
+            "start" => {
+                let planned_min = cmd.get("plannedMin").and_then(|v| v.as_i64());
+                let task_id = cmd.get("taskId").and_then(|v| v.as_i64());
+                let project_id = cmd.get("projectId").and_then(|v| v.as_i64());
+                let custom_label = cmd
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let _ = engine::start_focus(
+                    &app,
+                    StartFocusOptions {
+                        mode: Some("countdown".to_string()),
+                        planned_min,
+                        task_id,
+                        project_id,
+                        custom_label,
+                    },
+                );
+            }
+            "start-break" => {
+                let kind = cmd.get("kind").and_then(|v| v.as_str()).unwrap_or("short");
+                let _ = engine::start_break(&app, kind);
+            }
+            "pause" => {
+                let _ = engine::pause_focus(&app);
+            }
+            "resume" => {
+                let _ = engine::resume_focus(&app);
+            }
+            "extend" => {
+                let minutes = cmd.get("minutes").and_then(|v| v.as_i64()).unwrap_or(5);
+                let _ = engine::extend_focus(&app, minutes);
+            }
+            "finish" => {
+                let _ = engine::finish_focus(&app, "aborted");
+            }
+            "skip-break" => {
+                let _ = engine::skip_break(&app);
+            }
+            "set-style" => {
+                let style = cmd.get("style").and_then(|v| v.as_str()).unwrap_or("timer");
+                engine::set_floating_style(&app, style.to_string());
+            }
+            "set-auto-hide" => {
+                let enabled = cmd
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                engine::set_floating_auto_hide(&app, enabled);
+            }
+            "toggle-ambient" => {
+                if app.get_webview_window("main").is_some() {
+                    let _ = app.emit_to("main", "floating-action", cmd);
+                } else {
+                    let state = app.state::<AppState>();
+                    state.main_hide_gen.fetch_add(1, Ordering::SeqCst);
+                    *state.pending_app_action.lock().unwrap() = Some("toggle-ambient".to_string());
+                    let app_bg = app.clone();
+                    std::thread::spawn(move || {
+                        let _ = crate::create_main_window(&app_bg, false);
+                    });
+                }
+            }
+            _ => {
                 let _ = app.emit_to("main", "floating-action", cmd);
-            } else {
-                state.main_hide_gen.fetch_add(1, Ordering::SeqCst);
-                *state.pending_app_action.lock().unwrap() = Some("toggle-ambient".to_string());
-                let _ = crate::create_main_window(&app, false);
             }
         }
-        _ => {
-            let _ = app.emit_to("main", "floating-action", cmd);
-        }
-    }
+    })
+    .await;
 }
 
 #[tauri::command]
@@ -600,8 +643,9 @@ pub fn check_folder(folder: String) -> CheckFolderResult {
 }
 
 #[tauri::command]
-pub fn quit_ready(app: AppHandle, state: State<AppState>) {
-    if !state.quit_confirmed.swap(true, Ordering::Relaxed) {
+pub async fn quit_ready(app: AppHandle) {
+    let state = app.state::<AppState>();
+    if !state.quit_confirmed.swap(true, Ordering::SeqCst) {
         app.exit(0);
     }
 }
@@ -626,7 +670,7 @@ pub fn main_toggle_maximize(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn main_close(app: AppHandle) {
+pub async fn main_close(app: AppHandle) {
     hide_or_destroy_main(&app);
 }
 
@@ -652,8 +696,11 @@ pub fn ack_engine_commits(app: AppHandle, up_to_seq: u64) {
 }
 
 #[tauri::command]
-pub fn engine_start_focus(app: AppHandle, opts: StartFocusOptions) -> EngineSnapshot {
-    engine::start_focus(&app, opts)
+pub async fn engine_start_focus(app: AppHandle, opts: StartFocusOptions) -> EngineSnapshot {
+    let app_bg = app.clone();
+    tauri::async_runtime::spawn_blocking(move || engine::start_focus(&app_bg, opts))
+        .await
+        .unwrap_or_else(|_| engine::snapshot(&app, None))
 }
 
 #[tauri::command]
@@ -707,12 +754,8 @@ pub fn engine_snooze_schedule(app: AppHandle, key: String, minutes: i64) {
 }
 
 #[tauri::command]
-pub fn engine_sync_ambient(
-    app: AppHandle,
-    state: State<AppState>,
-    playing: bool,
-    scene_label: String,
-) {
+pub async fn engine_sync_ambient(app: AppHandle, playing: bool, scene_label: String) {
+    let state = app.state::<AppState>();
     state.ambient_playing.store(playing, Ordering::Relaxed);
     engine::set_ambient_state(&app, playing, scene_label);
     if !playing {

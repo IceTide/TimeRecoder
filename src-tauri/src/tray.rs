@@ -209,8 +209,11 @@ pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
-            let id = event.id().as_ref();
-            crate::commands::handle_tray_menu_event(app, id);
+            let app_bg = app.clone();
+            let id = event.id().as_ref().to_string();
+            std::thread::spawn(move || {
+                crate::commands::handle_tray_menu_event(&app_bg, &id);
+            });
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -219,8 +222,10 @@ pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                let app = tray.app_handle();
-                crate::commands::toggle_main_window(app);
+                let app_bg = tray.app_handle().clone();
+                std::thread::spawn(move || {
+                    crate::commands::toggle_main_window(&app_bg);
+                });
             }
         })
         .build(app)?;

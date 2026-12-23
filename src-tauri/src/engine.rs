@@ -1908,7 +1908,7 @@ pub fn start_focus(app: &AppHandle, opts: StartFocusOptions) -> EngineSnapshot {
             emit_commits_if_main(app, vec![c]);
         }
         if show_floating {
-            floating::toggle_floating(app, Some(true), true);
+            floating::toggle_floating_spawn(app, Some(true), true);
         }
         if play_ambient {
             emit_event_if_main(app, json!({ "type": "auto-play-ambient" }));
@@ -2495,7 +2495,7 @@ fn step_engine(app: &AppHandle) -> Duration {
     // Phase 3: Apply auto-tracking, focus guard, and schedule triggers
     let mut pending_commits: Vec<EngineCommit> = Vec::new();
     let mut guard_alert: Option<String> = None;
-    let mut sched_auto_started: Option<(String, i64, bool)> = None;
+    let mut sched_auto_started: Option<(String, i64, bool, bool)> = None;
     let mut sched_due_emit: Option<(DueEventPrompt, bool)> = None;
 
     {
@@ -2702,10 +2702,7 @@ fn step_engine(app: &AppHandle) -> Duration {
                     if let Some(c) = auto_commit {
                         pending_commits.push(c);
                     }
-                    sched_auto_started = Some((due.title, mins, show_floating));
-                    if play_ambient {
-                        emit_event_if_main(app, json!({ "type": "auto-play-ambient" }));
-                    }
+                    sched_auto_started = Some((due.title, mins, show_floating, play_ambient));
                 }
             } else if inner.context.settings.schedule_reminder_enabled {
                 let color = due
@@ -2747,9 +2744,12 @@ fn step_engine(app: &AppHandle) -> Duration {
             }),
         );
     }
-    if let Some((title, mins, show_floating)) = sched_auto_started {
+    if let Some((title, mins, show_floating, play_ambient)) = sched_auto_started {
         if show_floating {
-            floating::toggle_floating(app, Some(true), true);
+            floating::toggle_floating_spawn(app, Some(true), true);
+        }
+        if play_ambient {
+            emit_event_if_main(app, json!({ "type": "auto-play-ambient" }));
         }
         send_notification(
             app,

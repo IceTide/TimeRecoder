@@ -56,7 +56,7 @@ pub fn configure_main_window(app: &AppHandle, win: &WebviewWindow, show: bool) {
         WindowEvent::CloseRequested { api, .. } => {
             let state = app_evt.state::<AppState>();
             commands::persist_main_bounds(&app_evt);
-            if !state.is_quitting.load(Ordering::Relaxed) {
+            if !state.is_quitting.load(Ordering::SeqCst) {
                 api.prevent_close();
                 commands::hide_or_destroy_main(&app_evt);
             }
@@ -83,8 +83,17 @@ pub fn create_main_window(app: &AppHandle, show: bool) -> tauri::Result<WebviewW
         return Ok(existing);
     }
 
+    let state = app.state::<AppState>();
+    if state
+        .creating_main
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(tauri::Error::WindowNotFound);
+    }
+    let _reset = commands::ResetBool(state.creating_main.clone());
+
     let (w_log, h_log) = {
-        let state = app.state::<AppState>();
         let ws = state.window_state.lock().unwrap();
         (ws.width.max(920) as f64, ws.height.max(620) as f64)
     };
@@ -95,7 +104,7 @@ pub fn create_main_window(app: &AppHandle, show: bool) -> tauri::Result<WebviewW
         Color(20, 20, 22, 255)
     };
 
-    let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let win = match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("TimeRecoder")
         .inner_size(w_log, h_log)
         .min_inner_size(920.0, 620.0)
@@ -103,7 +112,14 @@ pub fn create_main_window(app: &AppHandle, show: bool) -> tauri::Result<WebviewW
         .shadow(true)
         .visible(false)
         .background_color(bg)
-        .build()?;
+        .build()
+    {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("[main] create failed: {e}");
+            return Err(e);
+        }
+    };
 
     configure_main_window(app, &win, show);
     Ok(win)
@@ -133,9 +149,15 @@ pub fn run() {
                         Code::KeyD,
                     );
                     if shortcut == &focus_sc {
-                        engine::toggle_focus_shortcut(app);
+                        let app_bg = app.clone();
+                        std::thread::spawn(move || {
+                            engine::toggle_focus_shortcut(&app_bg);
+                        });
                     } else if shortcut == &toggle_sc {
-                        commands::toggle_main_window(app);
+                        let app_bg = app.clone();
+                        std::thread::spawn(move || {
+                            commands::toggle_main_window(&app_bg);
+                        });
                     }
                 })
                 .build(),
@@ -212,7 +234,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
             let state = app_handle.state::<AppState>();
-            if !state.is_quitting.load(Ordering::Relaxed) {
+            if !state.is_quitting.load(Ordering::SeqCst) {
                 api.prevent_exit();
             }
         }

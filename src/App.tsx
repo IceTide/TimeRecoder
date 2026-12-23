@@ -116,6 +116,7 @@ function AppContent() {
               type="button"
               className="tauri-win-btn close"
               aria-label="隐藏到托盘"
+              title="隐藏到系统托盘（右键托盘图标可退出）"
               onClick={() => window.electronAPI?.windowClose?.()}
             >
               <X size={14} strokeWidth={1.6} />

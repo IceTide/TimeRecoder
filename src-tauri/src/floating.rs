@@ -243,6 +243,15 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
     }
 
     let state = app.state::<AppState>();
+    if state
+        .creating_floating
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let _reset = crate::commands::ResetBool(state.creating_floating.clone());
+
     let (auto_hide, style_minimal) = {
         let last = state.last_floating_state.lock().unwrap();
         let ah = last
@@ -347,15 +356,24 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
             let (Ok(pos), Ok(sz)) = (win_evt.outer_position(), win_evt.outer_size()) else {
                 return;
             };
+            let is_expanded = state.floating.lock().unwrap().expanded;
+            let computed_align = if !is_expanded {
+                Some(compute_align(&win_evt))
+            } else {
+                None
+            };
             let next_align = {
                 let mut rt = state.floating.lock().unwrap();
                 rt.pre_expand_y = None;
-                if !rt.expanded {
-                    let a = compute_align(&win_evt);
-                    let changed = a != rt.align;
-                    rt.align = a.clone();
-                    if changed {
-                        Some(a)
+                if let Some(a) = computed_align {
+                    if !rt.expanded {
+                        let changed = a != rt.align;
+                        rt.align = a.clone();
+                        if changed {
+                            Some(a)
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }
@@ -417,19 +435,33 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
     Ok(())
 }
 
-pub fn toggle_floating(app: &AppHandle, show: Option<bool>, inactive: bool) -> bool {
+pub fn toggle_floating_blocking(app: &AppHandle, show: Option<bool>, inactive: bool) -> bool {
     let is_open = app.get_webview_window(FLOATING_LABEL).is_some();
     let target = show.unwrap_or(!is_open);
     if target {
-        let _ = create_floating_window(app, inactive);
-        true
+        if let Err(e) = create_floating_window(app, inactive) {
+            eprintln!("[floating] create failed: {e}");
+        }
+        app.get_webview_window(FLOATING_LABEL).is_some()
     } else {
         if let Some(win) = app.get_webview_window(FLOATING_LABEL) {
             persist_floating_bounds(app, &win);
-            let _ = win.close();
+            if win.close().is_err() {
+                let _ = win.destroy();
+            }
         }
         false
     }
+}
+
+pub fn toggle_floating_spawn(app: &AppHandle, show: Option<bool>, inactive: bool) -> bool {
+    let is_open = app.get_webview_window(FLOATING_LABEL).is_some();
+    let target = show.unwrap_or(!is_open);
+    let app_bg = app.clone();
+    std::thread::spawn(move || {
+        toggle_floating_blocking(&app_bg, Some(target), inactive);
+    });
+    target
 }
 
 pub fn persist_floating_bounds(app: &AppHandle, win: &WebviewWindow) {
@@ -482,61 +514,70 @@ pub fn resize_floating(app: &AppHandle, width: f64, height: f64) -> String {
     let area_bottom = area_top + area.size.height as i32;
     let edge = (6.0 * scale).round() as i32;
 
-    let mut rt = state.floating.lock().unwrap();
-    let mut align_used = rt.align.clone();
-    if next_w > cur_w {
-        if align_used == "right"
-            && pos.x + cur_w - next_w < area_left + edge
-            && pos.x + next_w <= area_right - edge
-        {
-            align_used = "left".to_string();
-        } else if align_used == "left"
-            && pos.x + next_w > area_right - edge
-            && pos.x + cur_w - next_w >= area_left + edge
-        {
-            align_used = "right".to_string();
+    let (align_used, move_resize) = {
+        let mut rt = state.floating.lock().unwrap();
+        let mut align_used = rt.align.clone();
+        if next_w > cur_w {
+            if align_used == "right"
+                && pos.x + cur_w - next_w < area_left + edge
+                && pos.x + next_w <= area_right - edge
+            {
+                align_used = "left".to_string();
+            } else if align_used == "left"
+                && pos.x + next_w > area_right - edge
+                && pos.x + cur_w - next_w >= area_left + edge
+            {
+                align_used = "right".to_string();
+            }
         }
-    }
 
-    if !rt.expanded && next_expanded && pos.y + next_h > area_bottom - edge {
-        rt.pre_expand_y = Some(pos.y);
-    }
+        if !rt.expanded && next_expanded && pos.y + next_h > area_bottom - edge {
+            rt.pre_expand_y = Some(pos.y);
+        }
 
-    let mut next_x = if align_used == "left" {
-        pos.x
-    } else {
-        pos.x + cur_w - next_w
+        let mut next_x = if align_used == "left" {
+            pos.x
+        } else {
+            pos.x + cur_w - next_w
+        };
+        if next_w > cur_w || next_expanded {
+            next_x = next_x.max(area_left).min(area_right - next_w);
+        }
+
+        let mut next_y = pos.y;
+        if next_expanded {
+            if next_y + next_h > area_bottom - edge {
+                next_y = (area_bottom - next_h - edge).max(area_top);
+            }
+        } else if rt.expanded {
+            if let Some(prev_y) = rt.pre_expand_y.take() {
+                next_y = prev_y;
+            }
+        }
+
+        let changed = pos.x != next_x || pos.y != next_y || cur_w != next_w || cur_h != next_h;
+        if changed {
+            rt.ignore_moved_until = Some(Instant::now() + Duration::from_millis(160));
+        }
+
+        if let Some(ds) = rt.drag_session.as_mut() {
+            ds.width = next_w;
+            ds.height = next_h;
+            ds.origin_x += next_x - pos.x;
+            ds.origin_y += next_y - pos.y;
+        }
+
+        rt.align = align_used.clone();
+        rt.expanded = next_expanded;
+        (align_used, if changed { Some((next_x, next_y, next_w, next_h)) } else { None })
     };
-    if next_w > cur_w || next_expanded {
-        next_x = next_x.max(area_left).min(area_right - next_w);
-    }
 
-    let mut next_y = pos.y;
-    if next_expanded {
-        if next_y + next_h > area_bottom - edge {
-            next_y = (area_bottom - next_h - edge).max(area_top);
-        }
-    } else if rt.expanded {
-        if let Some(prev_y) = rt.pre_expand_y.take() {
-            next_y = prev_y;
-        }
-    }
-
-    if pos.x != next_x || pos.y != next_y || cur_w != next_w || cur_h != next_h {
-        rt.ignore_moved_until = Some(Instant::now() + Duration::from_millis(160));
+    // Release state.floating mutex before SetWindowPos to avoid synchronous WM_MOVE self-deadlock
+    if let Some((next_x, next_y, next_w, next_h)) = move_resize {
         let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
         let _ = win.set_size(PhysicalSize::new(next_w as u32, next_h as u32));
     }
 
-    if let Some(ds) = rt.drag_session.as_mut() {
-        ds.width = next_w;
-        ds.height = next_h;
-        ds.origin_x += next_x - pos.x;
-        ds.origin_y += next_y - pos.y;
-    }
-
-    rt.align = align_used.clone();
-    rt.expanded = next_expanded;
     let _ = LogicalPosition::<f64>::new(0.0, 0.0);
     let _ = LogicalSize::<f64>::new(0.0, 0.0);
     align_used
@@ -603,16 +644,14 @@ pub fn move_drag(app: &AppHandle) {
         return;
     };
     let state = app.state::<AppState>();
-    let need_spawn = {
-        let mut rt = state.floating.lock().unwrap();
-        if let Some(ds) = rt.drag_session.as_mut() {
-            ds.active = true;
-        } else if let (Ok(pos), Ok(sz), Some(cur)) = (
+    let has_session = state.floating.lock().unwrap().drag_session.is_some();
+    let fallback_session = if !has_session {
+        if let (Ok(pos), Ok(sz), Some(cur)) = (
             win.outer_position(),
             win.outer_size(),
             win_monitor::get_cursor_pos(),
         ) {
-            rt.drag_session = Some(FloatingDragSession {
+            Some(FloatingDragSession {
                 origin_x: pos.x,
                 origin_y: pos.y,
                 width: sz.width as i32,
@@ -620,7 +659,20 @@ pub fn move_drag(app: &AppHandle) {
                 cursor_x: cur.0,
                 cursor_y: cur.1,
                 active: true,
-            });
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let need_spawn = {
+        let mut rt = state.floating.lock().unwrap();
+        if let Some(ds) = rt.drag_session.as_mut() {
+            ds.active = true;
+        } else if let Some(ds) = fallback_session {
+            rt.drag_session = Some(ds);
         }
         if rt.drag_flag.is_none() {
             let flag = Arc::new(AtomicBool::new(true));
@@ -659,14 +711,23 @@ pub fn end_drag(app: &AppHandle) {
     };
     if was_active {
         if let Some(win) = app.get_webview_window(FLOATING_LABEL) {
+            let is_expanded = state.floating.lock().unwrap().expanded;
+            let computed_align = if !is_expanded {
+                Some(compute_align(&win))
+            } else {
+                None
+            };
             let next_align = {
                 let mut rt = state.floating.lock().unwrap();
-                if !rt.expanded {
-                    let a = compute_align(&win);
-                    let changed = a != rt.align;
-                    rt.align = a.clone();
-                    if changed {
-                        Some(a)
+                if let Some(a) = computed_align {
+                    if !rt.expanded {
+                        let changed = a != rt.align;
+                        rt.align = a.clone();
+                        if changed {
+                            Some(a)
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }
