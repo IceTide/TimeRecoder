@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import {
   ChevronDown, Maximize2, Music2, Pause, Play, Plus, SkipBack, SkipForward, Square, X,
 } from 'lucide-react'
-import { fmtDurationShort } from '../domain/time'
+import { fmtDurationShort, fmtTime } from '../domain/time'
+import { formatScheduleQuickDuration } from '../domain/scheduleTrigger'
 import { applyGlassOpacityToDom } from '../domain/glass'
 import { useMediaControl } from '../hooks/useMediaControl'
 import type { FloatingCommand, FloatingStatePayload, FloatingWidgetStyle, MediaStatePayload } from '../types'
@@ -515,51 +516,70 @@ export function RizeFloatingShell({ state, media, standalone, onCmd, onAlignChan
         )}
       </div>
 
-      {upcoming && !menuOpen && (
-        <div className="rize-upcoming">
-          <span className="rize-upcoming-dot" style={{ background: upcoming.color }} />
-          <div className="rize-upcoming-text">
-            <div className="rize-upcoming-title truncate">{upcoming.title}</div>
-            <div className="rize-upcoming-meta tabular">
-              {upcoming.isLive ? '正在进行' : `${upcoming.minsUntil} 分钟后开始`}
+      {upcoming && !menuOpen && (() => {
+        const upcomingMins = upcoming.plannedMin > 0 ? upcoming.plannedMin : state.defaultMin
+        const upcomingDurLabel = formatScheduleQuickDuration(upcomingMins)
+        const upcomingRange = upcoming.endAt ? `${fmtTime(upcoming.startAt)}–${fmtTime(upcoming.endAt)}` : ''
+        const isFocusRunning = state.active && state.mode === 'focus'
+        const rangeSuffix = upcomingRange ? `（${upcomingRange}）` : ''
+        return (
+          <div className="rize-upcoming">
+            <span className="rize-upcoming-dot" style={{ background: upcoming.color }} />
+            <div className="rize-upcoming-text">
+              <div className="rize-upcoming-title truncate">{upcoming.title}</div>
+              <div className="rize-upcoming-meta tabular">
+                {upcoming.isLive ? '正在进行' : `${upcoming.minsUntil} 分钟后开始`}
+              </div>
             </div>
+            {upcoming.type === 'break' ? (
+              <button
+                className="rize-upcoming-cta tabular"
+                title={isFocusRunning
+                  ? `结束当前专注并按日程休息 ${upcomingMins} 分钟${rangeSuffix}`
+                  : `按日程休息 ${upcomingMins} 分钟${rangeSuffix}`}
+                onClick={() => {
+                  onCmd({
+                    type: 'start-break',
+                    kind: 'short',
+                    plannedMin: upcomingMins,
+                    replaceActive: isFocusRunning,
+                  })
+                  setDismissedEventId(upcoming.id)
+                }}
+              >
+                休息 {upcomingDurLabel}
+              </button>
+            ) : upcoming.type !== 'meeting' ? (
+              <button
+                className="rize-upcoming-cta tabular"
+                title={isFocusRunning
+                  ? `结束当前专注并按日程专注 ${upcomingMins} 分钟${rangeSuffix}`
+                  : `按日程专注 ${upcomingMins} 分钟${rangeSuffix}`}
+                onClick={() => {
+                  onCmd({
+                    type: 'start',
+                    taskId: upcoming.taskId,
+                    projectId: upcoming.projectId,
+                    plannedMin: upcomingMins,
+                    label: upcoming.taskId === undefined ? upcoming.title : undefined,
+                    replaceActive: isFocusRunning,
+                  })
+                  setDismissedEventId(upcoming.id)
+                }}
+              >
+                {isFocusRunning ? '切换' : '专注'} {upcomingDurLabel}
+              </button>
+            ) : null}
+            <button
+              className="rize-upcoming-dismiss"
+              aria-label="忽略日程提醒"
+              onClick={() => setDismissedEventId(upcoming.id)}
+            >
+              <X size={11} />
+            </button>
           </div>
-          {upcoming.type === 'break' ? (
-            <button
-              className="rize-upcoming-cta"
-              onClick={() => {
-                onCmd({ type: 'start-break', kind: 'short' })
-                setDismissedEventId(upcoming.id)
-              }}
-            >
-              休息
-            </button>
-          ) : upcoming.type !== 'meeting' ? (
-            <button
-              className="rize-upcoming-cta tabular"
-              onClick={() => {
-                onCmd({
-                  type: 'start',
-                  taskId: upcoming.taskId,
-                  projectId: upcoming.projectId,
-                  plannedMin: upcoming.plannedMin || state.defaultMin,
-                  label: upcoming.taskId === undefined ? upcoming.title : undefined,
-                })
-                setDismissedEventId(upcoming.id)
-              }}
-            >
-              专注 {upcoming.plannedMin || state.defaultMin}m
-            </button>
-          ) : null}
-          <button
-            className="rize-upcoming-dismiss"
-            aria-label="忽略日程提醒"
-            onClick={() => setDismissedEventId(upcoming.id)}
-          >
-            <X size={11} />
-          </button>
-        </div>
-      )}
+        )
+      })()}
 
       {menuOpen && (
         <div

@@ -461,11 +461,11 @@ export default function FocusPage() {
                 <button
                   className="btn sm"
                   onClick={() => {
-                    startBreak('short')
+                    startBreak('short', dueEventPrompt.plannedMin)
                     setDueEventPrompt(null)
                   }}
                 >
-                  <Coffee size={13} />短休 {settings.shortBreakMin}m
+                  <Coffee size={13} />休息 {dueEventPrompt.plannedMin}m
                 </button>
                 <button
                   className="btn ghost sm"
@@ -815,11 +815,11 @@ export default function FocusPage() {
                             className="icon-btn sm bento-event-play"
                             disabled={!!focus || !!breakTimer}
                             aria-label={`开始休息：${ev.title}`}
-                            title={focus || breakTimer ? '当前已有进行中的计时' : `开始短休 · ${settings.shortBreakMin} 分钟`}
+                            title={focus || breakTimer ? '当前已有进行中的计时' : `按日程休息 · ${eventMins} 分钟`}
                             onClick={(e) => {
                               e.stopPropagation()
-                              startBreak('short')
-                              showToast('已开始短休', { variant: 'info' })
+                              startBreak('short', eventMins)
+                              showToast(`已按日程开始 ${eventMins} 分钟休息`, { variant: 'info' })
                             }}
                           >
                             <Coffee size={11} />

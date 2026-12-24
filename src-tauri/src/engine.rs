@@ -537,6 +537,8 @@ pub struct StartFocusOptions {
     pub project_id: Option<i64>,
     #[serde(default)]
     pub custom_label: Option<String>,
+    #[serde(default)]
+    pub replace_active: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -851,7 +853,7 @@ pub fn compute_auto_poll_interval_sec(base_interval_sec: i64, is_focusing_runnin
 
 pub fn calc_event_focus_minutes(ev: &EventSummary, now: i64, fallback_min: i64) -> i64 {
     let safe_fallback = if fallback_min > 0 {
-        fallback_min.clamp(5, 240)
+        fallback_min.clamp(1, 1440)
     } else {
         25
     };
@@ -867,7 +869,7 @@ pub fn calc_event_focus_minutes(ev: &EventSummary, now: i64, fallback_min: i64) 
     if !raw_min.is_finite() || raw_min <= 0.0 {
         return safe_fallback;
     }
-    (raw_min.round() as i64).clamp(5, 240)
+    (raw_min.round() as i64).clamp(1, 1440)
 }
 
 pub fn event_trigger_key(ev: &EventSummary) -> String {
@@ -1193,6 +1195,7 @@ impl EngineInner {
                     "type": ev.event_type,
                     "plannedMin": calc_event_focus_minutes(ev, now, default_min),
                     "startAt": ev.start_at,
+                    "endAt": ev.end_at,
                     "minsUntil": mins_until,
                     "isLive": ev.start_at <= now && ev.end_at > now,
                     "color": color,
@@ -1481,7 +1484,7 @@ impl EngineInner {
         let planned_min = if mode == "stopwatch" {
             opts.planned_min.unwrap_or(60).max(1)
         } else {
-            opts.planned_min.unwrap_or(default_min).clamp(1, 240)
+            opts.planned_min.unwrap_or(default_min).clamp(1, 1440)
         };
         let task_proj = opts
             .task_id
@@ -1893,16 +1896,26 @@ pub fn start_focus(app: &AppHandle, opts: StartFocusOptions) -> EngineSnapshot {
     let now = now_ms();
     let main_exists = app.get_webview_window("main").is_some();
     let engine = app.state::<EngineHandle>();
-    let (started, snap) = {
+    let replace_active = opts.replace_active;
+    let (commits, started, snap) = {
         let mut inner = engine.inner.lock().unwrap();
+        let mut commits: Vec<EngineCommit> = Vec::new();
+        if replace_active && inner.runtime.focus.is_some() {
+            if let Some((_, finish_commit, _, _)) = inner.finish_focus_locked("aborted", now) {
+                commits.push(finish_commit);
+            }
+        }
         let started = inner.start_focus_locked(opts, now);
-        (started, inner.snapshot(now, None))
+        if let Some((Some(ref auto_c), _, _)) = started {
+            commits.push(auto_c.clone());
+        }
+        (commits, started, inner.snapshot(now, None))
     };
     engine.wake.notify_all();
-    if let Some((auto_commit, show_floating, play_ambient)) = started {
-        if let Some(c) = auto_commit {
-            emit_commits_if_main(app, vec![c]);
-        }
+    if !commits.is_empty() {
+        emit_commits_if_main(app, commits);
+    }
+    if let Some((_, show_floating, play_ambient)) = started {
         if show_floating {
             floating::toggle_floating_spawn(app, Some(true), true);
         }
@@ -2015,7 +2028,7 @@ pub fn extend_focus(app: &AppHandle, extra_min: i64) -> EngineSnapshot {
         if extra_min > 0 {
             if let Some(f) = inner.runtime.focus.as_mut() {
                 if f.mode != "stopwatch" {
-                    f.planned_min = (f.planned_min + extra_min).min(240);
+                    f.planned_min = (f.planned_min + extra_min).min(1440);
                     inner.persist_runtime();
                 }
             }
@@ -2111,22 +2124,41 @@ pub fn cancel_focus(app: &AppHandle) -> EngineSnapshot {
     snap
 }
 
-pub fn start_break(app: &AppHandle, kind: &str) -> EngineSnapshot {
+pub fn start_break(
+    app: &AppHandle,
+    kind: &str,
+    custom_planned_min: Option<i64>,
+    replace_active: bool,
+) -> EngineSnapshot {
     let now = now_ms();
     let norm = if kind == "long" { "long" } else { "short" };
     let engine = app.state::<EngineHandle>();
-    let (auto_commit, snap) = {
+    let (commits, should_pause_media, snap) = {
         let mut inner = engine.inner.lock().unwrap();
-        let auto_commit = if inner.runtime.auto_current.is_some() {
+        let mut commits: Vec<EngineCommit> = Vec::new();
+        let mut should_pause_media = false;
+        if replace_active && inner.runtime.focus.is_some() {
+            if let Some((_, finish_commit, _, _)) = inner.finish_focus_locked("aborted", now) {
+                should_pause_media = matches!(
+                    finish_commit,
+                    EngineCommit::FocusFinish {
+                        stop_ambient: true,
+                        ..
+                    }
+                );
+                commits.push(finish_commit);
+            }
+        }
+        if inner.runtime.auto_current.is_some() {
             let min_sec = inner.context.settings.auto_min_sec;
-            inner.flush_auto_locked(now, min_sec)
-        } else {
-            None
-        };
-        let planned_min = if norm == "long" {
-            inner.context.settings.long_break_min.clamp(5, 90)
-        } else {
-            inner.context.settings.short_break_min.clamp(1, 60)
+            if let Some(c) = inner.flush_auto_locked(now, min_sec) {
+                commits.push(c);
+            }
+        }
+        let planned_min = match custom_planned_min.filter(|m| *m > 0) {
+            Some(m) => m.clamp(1, 1440),
+            None if norm == "long" => inner.context.settings.long_break_min.clamp(5, 90),
+            None => inner.context.settings.short_break_min.clamp(1, 60),
         };
         inner.auto_idle = false;
         inner.completed_banner = None;
@@ -2137,11 +2169,14 @@ pub fn start_break(app: &AppHandle, kind: &str) -> EngineSnapshot {
             started_at: now,
         });
         inner.persist_runtime();
-        (auto_commit, inner.snapshot(now, None))
+        (commits, should_pause_media, inner.snapshot(now, None))
     };
     engine.wake.notify_all();
-    if let Some(c) = auto_commit {
-        emit_commits_if_main(app, vec![c]);
+    if !commits.is_empty() {
+        emit_commits_if_main(app, commits);
+    }
+    if should_pause_media {
+        crate::media_control::auto_pause_if_started_by_focus(app);
     }
     push_sync(app, true);
     snap
@@ -2714,6 +2749,7 @@ fn step_engine(app: &AppHandle) -> Duration {
                         task_id: due.task_id,
                         project_id: due.project_id,
                         custom_label,
+                        replace_active: false,
                     },
                     now2,
                 ) {
@@ -2970,6 +3006,24 @@ mod tests {
             project_id: None,
         };
         assert_eq!(calc_event_focus_minutes(&ev, now, 25), 40);
+        let short_ev = EventSummary {
+            start_at: now + 60_000,
+            end_at: now + 4 * 60_000,
+            ..ev.clone()
+        };
+        assert_eq!(calc_event_focus_minutes(&short_ev, now, 25), 3);
+        let long_ev = EventSummary {
+            start_at: now + 60_000,
+            end_at: now + 301 * 60_000,
+            ..ev.clone()
+        };
+        assert_eq!(calc_event_focus_minutes(&long_ev, now, 25), 300);
+        let huge_ev = EventSummary {
+            start_at: now + 60_000,
+            end_at: now + 2001 * 60_000,
+            ..ev.clone()
+        };
+        assert_eq!(calc_event_focus_minutes(&huge_ev, now, 25), 1440);
         let handled = HashSet::new();
         let snoozed = HashMap::new();
         assert!(find_due_schedule_event(&[ev.clone()], now, &handled, &snoozed).is_some());

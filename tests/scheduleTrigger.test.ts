@@ -5,6 +5,7 @@ import {
   calcEventFocusMinutes,
   eventTriggerKey,
   findDueScheduleEvent,
+  formatScheduleQuickDuration,
   shouldAutoStartSchedule,
 } from '../src/domain/scheduleTrigger'
 import type { CalendarEvent } from '../src/types'
@@ -26,12 +27,23 @@ test('calcEventFocusMinutes uses planned duration for upcoming and remaining for
   const ev = mkEvent({ startAt: 100 * MIN, endAt: 145 * MIN })
   assert.equal(calcEventFocusMinutes(ev, 90 * MIN, 25), 45)
   assert.equal(calcEventFocusMinutes(ev, 115 * MIN, 25), 30)
-  // Clamps to [5, 240]
-  assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 102 * MIN }), 90 * MIN, 25), 5)
-  assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 500 * MIN }), 90 * MIN, 25), 240)
+  // Full [1, 1440] range preserves exact schedule durations
+  assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 102 * MIN }), 90 * MIN, 25), 2)
+  assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 500 * MIN }), 90 * MIN, 25), 400)
+  assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 2100 * MIN }), 90 * MIN, 25), 1440)
   // Invalid bounds fall back safely
   assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 100 * MIN }), 90 * MIN, 30), 30)
   assert.equal(calcEventFocusMinutes(mkEvent({ startAt: 100 * MIN, endAt: 80 * MIN }), 90 * MIN, 0), 25)
+})
+
+test('formatScheduleQuickDuration keeps labels compact for floating pill CTA', () => {
+  assert.equal(formatScheduleQuickDuration(3), '3m')
+  assert.equal(formatScheduleQuickDuration(60), '60m')
+  assert.equal(formatScheduleQuickDuration(90), '90m')
+  assert.equal(formatScheduleQuickDuration(105), '1h45m')
+  assert.equal(formatScheduleQuickDuration(120), '2h')
+  assert.equal(formatScheduleQuickDuration(150), '2h30m')
+  assert.equal(formatScheduleQuickDuration(0), '1m')
 })
 
 test('findDueScheduleEvent matches due events, respects window, handled, snooze, and startAt changes', () => {

@@ -148,6 +148,7 @@ export interface FloatingUpcomingEvent {
   type: EventType
   plannedMin: number
   startAt: number
+  endAt?: number
   minsUntil: number
   isLive: boolean
   color: string
@@ -216,8 +217,8 @@ export type MediaControlAction =
   | 'refresh'
 
 export type FloatingCommand =
-  | { type: 'start'; plannedMin?: number; taskId?: number; projectId?: number; label?: string }
-  | { type: 'start-break'; kind?: 'short' | 'long' }
+  | { type: 'start'; plannedMin?: number; taskId?: number; projectId?: number; label?: string; replaceActive?: boolean }
+  | { type: 'start-break'; kind?: 'short' | 'long'; plannedMin?: number; replaceActive?: boolean }
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'extend'; minutes: number }
@@ -331,6 +332,7 @@ export interface EngineStartFocusOptions {
   taskId?: number
   projectId?: number
   customLabel?: string
+  replaceActive?: boolean
 }
 
 export interface EngineFocusSnapshot {
@@ -498,7 +500,7 @@ declare global {
       engineSetFocusNote?: (note: string) => Promise<EngineSnapshot>
       engineFinishFocus?: (status: 'completed' | 'aborted') => Promise<EngineFinishResult>
       engineCancelFocus?: () => Promise<EngineSnapshot>
-      engineStartBreak?: (kind: 'short' | 'long') => Promise<EngineSnapshot>
+      engineStartBreak?: (kind: 'short' | 'long', plannedMin?: number) => Promise<EngineSnapshot>
       engineSkipBreak?: () => Promise<EngineSnapshot>
       engineDismissBanner?: () => Promise<EngineSnapshot>
       engineSnoozeSchedule?: (key: string, minutes: number) => Promise<void>

@@ -144,7 +144,8 @@ export function initDesktopBridge(): void {
     engineFinishFocus: (status: 'completed' | 'aborted') =>
       invoke<EngineFinishResult>('engine_finish_focus', { status }),
     engineCancelFocus: () => invoke<EngineSnapshot>('engine_cancel_focus'),
-    engineStartBreak: (kind: 'short' | 'long') => invoke<EngineSnapshot>('engine_start_break', { kind }),
+    engineStartBreak: (kind: 'short' | 'long', plannedMin?: number) =>
+      invoke<EngineSnapshot>('engine_start_break', { kind, plannedMin: plannedMin ?? null }),
     engineSkipBreak: () => invoke<EngineSnapshot>('engine_skip_break'),
     engineDismissBanner: () => invoke<EngineSnapshot>('engine_dismiss_banner'),
     engineSnoozeSchedule: (key: string, minutes: number) =>

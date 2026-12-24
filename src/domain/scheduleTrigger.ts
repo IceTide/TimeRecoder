@@ -4,7 +4,7 @@ import type { CalendarEvent } from '../types'
  * 计算按日程开始专注的推荐时长（分钟）。
  * - 日程已开始但未结束时，取剩余时间；
  * - 尚未开始时，取计划总时长；
- * - 无效值回退到 fallbackMin，并统一钳制在 [5, 240] 分钟。
+ * - 无效值回退到 fallbackMin，并统一钳制在 [1, 1440] 分钟。
  */
 export function calcEventFocusMinutes(
   ev: Pick<CalendarEvent, 'startAt' | 'endAt'>,
@@ -12,7 +12,7 @@ export function calcEventFocusMinutes(
   fallbackMin = 25,
 ): number {
   const safeFallback = Number.isFinite(fallbackMin) && fallbackMin > 0
-    ? Math.max(5, Math.min(240, Math.round(fallbackMin)))
+    ? Math.max(1, Math.min(1440, Math.round(fallbackMin)))
     : 25
   if (!Number.isFinite(ev.startAt) || !Number.isFinite(ev.endAt) || ev.endAt <= ev.startAt) {
     return safeFallback
@@ -22,7 +22,18 @@ export function calcEventFocusMinutes(
     ? (ev.endAt - nowMs) / 60_000
     : (ev.endAt - ev.startAt) / 60_000
   if (!Number.isFinite(rawMin) || rawMin <= 0) return safeFallback
-  return Math.max(5, Math.min(240, Math.round(rawMin)))
+  return Math.max(1, Math.min(1440, Math.round(rawMin)))
+}
+
+/**
+ * 格式化悬浮窗日程快捷按钮上的紧凑时长文案（如 3m / 60m / 1h45m / 2h）。
+ */
+export function formatScheduleQuickDuration(minutes: number): string {
+  const m = Number.isFinite(minutes) && minutes > 0 ? Math.max(1, Math.round(minutes)) : 1
+  if (m < 100) return `${m}m`
+  const h = Math.floor(m / 60)
+  const rem = m % 60
+  return rem === 0 ? `${h}h` : `${h}h${rem}m`
 }
 
 /**

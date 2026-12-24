@@ -49,22 +49,29 @@ export default function FloatingWidget({ standalone = false }: { standalone?: bo
   const handleCmd = (cmd: FloatingCommand) => {
     if (cmd.type === 'start') {
       const min = cmd.plannedMin ?? (settings.focusPresets[0] || 25)
-      if (!useStore.getState().focus) {
+      if (!useStore.getState().focus || cmd.replaceActive) {
         void startFocus({
           mode: 'countdown',
           plannedMin: min,
           taskId: cmd.taskId,
           projectId: cmd.projectId,
           customLabel: cmd.label,
+          replaceActive: cmd.replaceActive,
         })
-        showToast(`已开始 ${min} 分钟专注`, { variant: 'success' })
+        showToast(cmd.replaceActive ? `已切换为 ${min} 分钟日程专注` : `已开始 ${min} 分钟专注`, { variant: 'success' })
       } else {
         navigate({ type: 'focus' })
       }
     } else if (cmd.type === 'start-break') {
-      if (!useStore.getState().focus && !useStore.getState().breakTimer) {
-        startBreak(cmd.kind ?? 'short')
-        showToast('已开始休息', { variant: 'info' })
+      const breakMin = cmd.plannedMin
+      const runBreak = () => {
+        startBreak(cmd.kind ?? 'short', breakMin)
+        showToast(breakMin ? `已开始 ${breakMin} 分钟休息` : '已开始休息', { variant: 'info' })
+      }
+      if (cmd.replaceActive && useStore.getState().focus) {
+        void finishFocus('aborted').then(runBreak)
+      } else if (!useStore.getState().focus && !useStore.getState().breakTimer) {
+        runBreak()
       }
     } else if (cmd.type === 'pause') pauseFocus()
     else if (cmd.type === 'resume') resumeFocus()

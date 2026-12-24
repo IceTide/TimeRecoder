@@ -81,6 +81,7 @@ export function buildFloatingPayload(
         type: upcomingRaw.type,
         plannedMin: calcEventFocusMinutes(upcomingRaw, now, defaultMin),
         startAt: upcomingRaw.startAt,
+        endAt: upcomingRaw.endAt,
         minsUntil: Math.max(0, Math.ceil((upcomingRaw.startAt - now) / 60_000)),
         isLive: upcomingRaw.startAt <= now && upcomingRaw.endAt > now,
         color: upcomingRaw.color || EVENT_DOT_COLOR[upcomingRaw.type] || '#3F6FA2',
@@ -643,24 +644,31 @@ export function useGlobalTimers() {
       const ui = useUIStore.getState()
       if (cmd.type === 'start') {
         const min = cmd.plannedMin ?? (s.settings.focusPresets[0] || 25)
-        if (!s.focus) {
+        if (!s.focus || cmd.replaceActive) {
           void s.startFocus({
             mode: 'countdown',
             plannedMin: min,
             taskId: cmd.taskId,
             projectId: cmd.projectId,
             customLabel: cmd.label,
+            replaceActive: cmd.replaceActive,
           })
-          showToast(`已开始 ${min} 分钟专注`, { variant: 'success' })
+          showToast(cmd.replaceActive ? `已切换为 ${min} 分钟日程专注` : `已开始 ${min} 分钟专注`, { variant: 'success' })
         } else {
           ui.navigate({ type: 'focus' })
         }
         return
       }
       if (cmd.type === 'start-break') {
-        if (!s.focus && !s.breakTimer) {
-          s.startBreak(cmd.kind ?? 'short')
-          showToast('已开始休息', { variant: 'info' })
+        const breakMin = cmd.plannedMin
+        const runBreak = () => {
+          useStore.getState().startBreak(cmd.kind ?? 'short', breakMin)
+          showToast(breakMin ? `已开始 ${breakMin} 分钟休息` : '已开始休息', { variant: 'info' })
+        }
+        if (cmd.replaceActive && s.focus) {
+          void s.finishFocus('aborted').then(runBreak)
+        } else if (!s.focus && !s.breakTimer) {
+          runBreak()
         } else if (s.focus) {
           ui.navigate({ type: 'focus' })
         }

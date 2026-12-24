@@ -470,6 +470,10 @@ pub async fn send_floating_command(app: AppHandle, cmd: Value) {
                     .get("label")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
+                let replace_active = cmd
+                    .get("replaceActive")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let _ = engine::start_focus(
                     &app,
                     StartFocusOptions {
@@ -478,12 +482,18 @@ pub async fn send_floating_command(app: AppHandle, cmd: Value) {
                         task_id,
                         project_id,
                         custom_label,
+                        replace_active,
                     },
                 );
             }
             "start-break" => {
                 let kind = cmd.get("kind").and_then(|v| v.as_str()).unwrap_or("short");
-                let _ = engine::start_break(&app, kind);
+                let planned_min = cmd.get("plannedMin").and_then(|v| v.as_i64());
+                let replace_active = cmd
+                    .get("replaceActive")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let _ = engine::start_break(&app, kind, planned_min, replace_active);
             }
             "pause" => {
                 let _ = engine::pause_focus(&app);
@@ -836,8 +846,8 @@ pub fn engine_cancel_focus(app: AppHandle) -> EngineSnapshot {
 }
 
 #[tauri::command]
-pub fn engine_start_break(app: AppHandle, kind: String) -> EngineSnapshot {
-    engine::start_break(&app, &kind)
+pub fn engine_start_break(app: AppHandle, kind: String, planned_min: Option<i64>) -> EngineSnapshot {
+    engine::start_break(&app, &kind, planned_min, false)
 }
 
 #[tauri::command]

@@ -146,6 +146,7 @@ export interface StartFocusOptions {
   taskId?: number
   projectId?: number
   customLabel?: string
+  replaceActive?: boolean
 }
 
 export function applyThemeToDom(
@@ -376,7 +377,7 @@ interface State {
   cancelFocus: () => Promise<void>
   tickFocus: () => void
 
-  startBreak: (kind: 'short' | 'long') => void
+  startBreak: (kind: 'short' | 'long', plannedMin?: number) => void
   tickBreak: () => void
   skipBreak: () => void
   dismissCompletedBanner: () => void
@@ -754,26 +755,38 @@ export const useStore = create<State>((set, get) => ({
 
   // ---------- 专注 & 休息状态机 ----------
   startFocus: async (opts, legacyTaskId) => {
-    if (starting || get().focus) return
-    starting = true
-    try {
-      const normalized: StartFocusOptions =
-        typeof opts === 'number'
-          ? { mode: 'countdown', plannedMin: opts, taskId: legacyTaskId }
-          : opts ?? {}
+    if (starting) return
+    const normalized: StartFocusOptions =
+      typeof opts === 'number'
+        ? { mode: 'countdown', plannedMin: opts, taskId: legacyTaskId }
+        : opts ?? {}
 
-      const api = window.electronAPI
-      if (api?.isTauri && api.engineStartFocus) {
+    if (get().focus && !normalized.replaceActive) return
+
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineStartFocus) {
+      starting = true
+      try {
         const snap = await api.engineStartFocus(normalized)
         get().applyEngineSnapshot(snap)
-        return
+      } finally {
+        starting = false
       }
+      return
+    }
 
+    if (get().focus && normalized.replaceActive) {
+      await get().finishFocus('aborted')
+    }
+    if (get().focus) return
+
+    starting = true
+    try {
       const mode: FocusMode = normalized.mode === 'stopwatch' ? 'stopwatch' : 'countdown'
       const defaultMin = get().settings.focusPresets[0] || 25
       const plannedMin = mode === 'stopwatch'
         ? Math.max(1, normalized.plannedMin ?? 60)
-        : Math.max(1, Math.min(240, Math.round(normalized.plannedMin ?? defaultMin)))
+        : Math.max(1, Math.min(1440, Math.round(normalized.plannedMin ?? defaultMin)))
       const taskId = normalized.taskId
       const task = taskId !== undefined ? get().tasks.find((t) => t.id === taskId) : undefined
       const projectId = normalized.projectId ?? task?.projectId
@@ -1053,19 +1066,22 @@ export const useStore = create<State>((set, get) => ({
     set({ focus: { ...f, elapsedSec } })
   },
 
-  startBreak: (kind) => {
+  startBreak: (kind, customPlannedMin) => {
     const api = window.electronAPI
     if (api?.isTauri && api.engineStartBreak) {
-      void api.engineStartBreak(kind).then((snap) => get().applyEngineSnapshot(snap))
+      void api.engineStartBreak(kind, customPlannedMin).then((snap) => get().applyEngineSnapshot(snap))
       return
     }
     if (get().autoCurrent) void get().flushAuto()
     const { shortBreakMin, longBreakMin } = get().settings
+    const plannedMin = customPlannedMin && Number.isFinite(customPlannedMin) && customPlannedMin > 0
+      ? Math.max(1, Math.min(1440, Math.round(customPlannedMin)))
+      : (kind === 'long' ? longBreakMin : shortBreakMin)
     set({
       autoIdle: false,
       breakTimer: {
         kind,
-        plannedMin: kind === 'long' ? longBreakMin : shortBreakMin,
+        plannedMin,
         startedAt: Date.now(),
         elapsedSec: 0,
       },
