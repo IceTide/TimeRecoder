@@ -1793,6 +1793,31 @@ fn send_notification(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
+pub fn build_live_floating_state(app: &AppHandle) -> Value {
+    let now = now_ms();
+    let engine = app.state::<EngineHandle>();
+    let payload = {
+        let mut inner = engine.inner.lock().unwrap();
+        let tray = inner.build_tray_payload(now);
+        let payload = inner.build_floating_payload(now, &tray);
+        inner.last_float_key.clear();
+        payload
+    };
+    let state = app.state::<AppState>();
+    *state.last_floating_state.lock().unwrap() = payload.clone();
+    payload
+}
+
+pub fn wake_and_resync(app: &AppHandle) {
+    let engine = app.state::<EngineHandle>();
+    {
+        let mut inner = engine.inner.lock().unwrap();
+        inner.last_float_key.clear();
+    }
+    engine.wake.notify_all();
+    push_sync(app, false);
+}
+
 pub fn refresh_floating_cache(app: &AppHandle) {
     let now = now_ms();
     let engine = app.state::<EngineHandle>();
@@ -2867,7 +2892,15 @@ fn step_engine(app: &AppHandle) -> Duration {
         .unwrap_or(false)
         || inner.runtime.break_timer.is_some();
     if timer_active {
-        let mut wait_ms = 1000i64;
+        let focus_seg_start = inner.runtime.focus.as_ref().and_then(|f| f.segment_start_at);
+        let focus_acc = inner
+            .runtime
+            .focus
+            .as_ref()
+            .map(|f| f.accumulated_sec)
+            .unwrap_or(0.0);
+        let break_started = inner.runtime.break_timer.as_ref().map(|b| b.started_at);
+        let mut wait_ms = compute_active_timer_wait_ms(after, focus_seg_start, focus_acc, break_started);
         if inner.context.settings.focus_guard_enabled {
             wait_ms = wait_ms.min((inner.next_guard_poll_at - after).max(200));
         }
@@ -2885,6 +2918,28 @@ fn step_engine(app: &AppHandle) -> Duration {
         let wait_ms = (next_wake - after).clamp(250, 5_000);
         Duration::from_millis(wait_ms as u64)
     }
+}
+
+pub fn compute_active_timer_wait_ms(
+    now_ms: i64,
+    focus_segment_start_at: Option<i64>,
+    focus_accumulated_sec: f64,
+    break_started_at: Option<i64>,
+) -> i64 {
+    let elapsed_ms = if let Some(start) = focus_segment_start_at {
+        let acc_ms = if focus_accumulated_sec.is_finite() && focus_accumulated_sec > 0.0 {
+            (focus_accumulated_sec * 1000.0).round() as i64
+        } else {
+            0
+        };
+        acc_ms + (now_ms - start).max(0)
+    } else if let Some(started) = break_started_at {
+        (now_ms - started).max(0)
+    } else {
+        return 1000;
+    };
+    let rem_ms = 1000 - elapsed_ms.rem_euclid(1000) + 20;
+    rem_ms.clamp(50, 1020)
 }
 
 pub fn spawn_engine_loop(app: AppHandle) {
@@ -2917,6 +2972,24 @@ mod tests {
         assert_eq!(fmt_clock(3599.0), "59:59");
         assert_eq!(fmt_clock(3661.0), "01:01:01");
         assert_eq!(fmt_clock(-5.0), "00:00");
+    }
+
+    #[test]
+    fn active_timer_wait_aligns_to_second_boundary() {
+        // .000s -> 1020ms
+        assert_eq!(compute_active_timer_wait_ms(10_000, Some(5_000), 0.0, None), 1020);
+        // .040s -> 980ms
+        assert_eq!(compute_active_timer_wait_ms(10_040, Some(5_000), 0.0, None), 980);
+        // .950s -> 70ms
+        assert_eq!(compute_active_timer_wait_ms(10_950, Some(5_000), 0.0, None), 70);
+        // .995s -> clamped to 50ms minimum
+        assert_eq!(compute_active_timer_wait_ms(10_995, Some(5_000), 0.0, None), 50);
+        // accumulated_sec offsets phase accurately
+        assert_eq!(compute_active_timer_wait_ms(10_000, Some(9_800), 1.3, None), 520);
+        // break timer alignment
+        assert_eq!(compute_active_timer_wait_ms(10_250, None, 0.0, Some(8_000)), 770);
+        // idle fallback
+        assert_eq!(compute_active_timer_wait_ms(10_250, None, 0.0, None), 1000);
     }
 
     #[test]

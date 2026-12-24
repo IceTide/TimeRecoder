@@ -548,6 +548,12 @@ mod imp {
                     std::thread::spawn(move || {
                         crate::engine::flush_for_power_event(&app_flush);
                     });
+                } else if name == "resume" || name == "unlock-screen" {
+                    let app_wake = app.clone();
+                    std::thread::spawn(move || {
+                        crate::engine::wake_and_resync(&app_wake);
+                        crate::media_control::wake(&app_wake);
+                    });
                 }
                 let _ = app.emit_to("main", "system-power", name);
             }

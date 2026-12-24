@@ -449,8 +449,8 @@ pub fn sync_floating_state(app: AppHandle, state: State<AppState>, payload: Valu
 }
 
 #[tauri::command]
-pub fn get_floating_state(state: State<AppState>) -> Value {
-    state.last_floating_state.lock().unwrap().clone()
+pub fn get_floating_state(app: AppHandle) -> Value {
+    engine::build_live_floating_state(&app)
 }
 
 #[tauri::command]

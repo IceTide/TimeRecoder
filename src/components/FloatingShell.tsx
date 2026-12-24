@@ -205,7 +205,7 @@ export function RizeFloatingShell({ state, media, standalone, onCmd, onAlignChan
     const ro = new ResizeObserver(sync)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [effectiveStyle, state.timeText, state.todayFocusSec, state.label])
+  }, [effectiveStyle])
 
   useEffect(() => {
     if (!menuOpen) return
@@ -247,7 +247,7 @@ export function RizeFloatingShell({ state, media, standalone, onCmd, onAlignChan
     const ro = new ResizeObserver(syncWindowSize)
     ro.observe(stackEl)
     return () => ro.disconnect()
-  }, [standalone, menuOpen, effectiveStyle, Boolean(upcoming), Boolean(media?.hasSession), state.timeText, state.label, state.todayFocusSec])
+  }, [standalone, menuOpen, effectiveStyle, Boolean(upcoming), Boolean(media?.hasSession)])
 
   useEffect(() => {
     if (!standalone) return
@@ -773,26 +773,73 @@ export function StandaloneFloatingWidget() {
     return DEFAULT_FLOATING_STATE
   })
 
+  const lastSyncAtRef = useRef<number>(Date.now())
+  const inflightResyncRef = useRef<boolean>(false)
+
+  const applyState = useRef<(next: FloatingStatePayload) => void>(() => {})
+  applyState.current = (next: FloatingStatePayload) => {
+    lastSyncAtRef.current = Date.now()
+    setState(next)
+    document.documentElement.dataset.theme = next.theme
+    document.documentElement.dataset.accent = next.accent
+    applyGlassOpacityToDom(next.glassOpacity ?? 60)
+  }
+
+  const resyncNow = useRef<() => void>(() => {})
+  resyncNow.current = () => {
+    const api = window.electronAPI
+    if (!api?.getFloatingState || inflightResyncRef.current) return
+    inflightResyncRef.current = true
+    void api.getFloatingState()
+      .then((s) => {
+        if (s) applyState.current(s)
+      })
+      .catch(() => {
+        // ignore transient IPC error
+      })
+      .finally(() => {
+        inflightResyncRef.current = false
+      })
+  }
+
   useEffect(() => {
-    const apply = (next: FloatingStatePayload) => {
-      setState(next)
-      document.documentElement.dataset.theme = next.theme
-      document.documentElement.dataset.accent = next.accent
-      applyGlassOpacityToDom(next.glassOpacity ?? 60)
+    const isDemo = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1'
+    if (isDemo) {
+      applyState.current(state)
     }
-    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1') {
-      apply(state)
-    }
-    window.electronAPI?.getFloatingState?.().then((s) => { if (s) apply(s) })
-    const offState = window.electronAPI?.onFloatingState?.(apply)
+    const offState = window.electronAPI?.onFloatingState?.((next) => applyState.current(next))
     const offAlign = window.electronAPI?.onFloatingAlign?.((nextAlign) => {
       setAlign(nextAlign)
     })
+    resyncNow.current()
+    const settleTimer = window.setTimeout(() => resyncNow.current(), 250)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') resyncNow.current()
+    }
+    const onWake = () => resyncNow.current()
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onWake)
+    window.addEventListener('pageshow', onWake)
     return () => {
+      window.clearTimeout(settleTimer)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onWake)
+      window.removeEventListener('pageshow', onWake)
       offState?.()
       offAlign?.()
     }
   }, [])
+
+  const isRunningTimer = state.active && !state.paused
+  useEffect(() => {
+    if (!isRunningTimer) return
+    const watchdog = window.setInterval(() => {
+      if (Date.now() - lastSyncAtRef.current >= 2200) {
+        resyncNow.current()
+      }
+    }, 1000)
+    return () => window.clearInterval(watchdog)
+  }, [isRunningTimer])
 
   return (
     <div className={`rize-host standalone ${align === 'left' ? 'align-left' : ''}`}>
