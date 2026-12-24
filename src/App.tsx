@@ -25,6 +25,7 @@ const StandaloneFloatingWidget = lazy(() =>
 const ProjectModal = lazy(() => import('./components/ProjectModal'))
 const CommandPalette = lazy(() => import('./components/CommandPalette'))
 const ShortcutsModal = lazy(() => import('./components/ShortcutsModal'))
+const WhatsNewModal = lazy(() => import('./components/WhatsNewModal'))
 
 const isFloatingWindow =
   typeof window !== 'undefined' &&
@@ -39,6 +40,7 @@ function AppContent() {
   const editingProjectId = useUIStore((s) => s.editingProjectId)
   const commandPaletteOpen = useUIStore((s) => s.commandPaletteOpen)
   const shortcutsOpen = useUIStore((s) => s.shortcutsOpen)
+  const whatsNewOpen = useUIStore((s) => s.whatsNewOpen)
 
   useEffect(() => {
     const plat = window.electronAPI?.platform
@@ -141,6 +143,7 @@ function AppContent() {
           {editingProjectId !== null && <ProjectModal />}
           {commandPaletteOpen && <CommandPalette />}
           {shortcutsOpen && <ShortcutsModal />}
+          {whatsNewOpen && <WhatsNewModal />}
         </Suspense>
         <ToastContainer />
       </div>

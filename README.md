@@ -8,10 +8,10 @@
 
 <p>
   <a href="https://github.com/IceTide/TimeRecoder/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v1.0.3-3F6FA2?style=flat-square" alt="Release v1.0.3" />
+    <img src="https://img.shields.io/badge/Release-v1.0.4-3F6FA2?style=flat-square" alt="Release v1.0.4" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-475569?style=flat-square&logo=windows11&logoColor=white" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/Electron-33-2B313C?style=flat-square&logo=electron&logoColor=9FEAF9" alt="Electron 33" />
+  <img src="https://img.shields.io/badge/Tauri-2-2B313C?style=flat-square&logo=tauri&logoColor=24C8DB" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/React-18-2B313C?style=flat-square&logo=react&logoColor=61DAFB" alt="React 18" />
   <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
   <a href="./LICENSE">
@@ -44,11 +44,10 @@
 
 | 版本类型 | 文件名 | 说明 |
 | :--- | :--- | :--- |
-| **安装版（推荐）** | `TimeRecoder Setup 1.0.3.exe` | 标准 NSIS 向导安装，支持自定义目录与桌面快捷方式 |
-| **便携版** | `TimeRecoder 1.0.3.exe` | 无需安装，双击即用 |
+| **安装版（推荐）** | `TimeRecoder_1.0.4_x64-setup.exe` | 基于 Tauri 2 (Rust + WebView2) 构建，约 3 MB，低内存后台常驻 |
 
 > [!TIP]
-> 应用启用了单实例锁。覆盖升级或打开新版前，请先在 **Windows 右下角系统托盘** 中右键退出正在运行的旧版本实例。当前安装包暂未配置代码签名证书，如出现 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
+> 应用启用了单实例锁。覆盖升级或打开新版前，请先在 **Windows 右下角系统托盘** 中右键退出正在运行的旧版本实例。从 **v1.0.3（Electron 版）** 升级后首次启动将自动执行「先备份 → 复制校验 → 清理多余备份与旧版缓存」，并弹出版本更新说明。当前安装包暂未配置代码签名证书，如出现 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
 
 更多版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
@@ -100,7 +99,7 @@
 ### 专注工作台 & 沉浸模式
 - 支持 **倒计时（番茄钟）** 与 **正计时（Flowtime）** 双模式、自定义时长、进行中 `+5m` 延长、实时专注备注与休息倒计时。
 - 完成提示条以流式中性磨砂栏呈现，不遮挡表盘与主操作按钮，一键切入短休 / 长休。
-- 内置 Web Audio 实时合成完成提示音与 **6 种环境声景**（雨声 / 海浪 / 溪流 / 森林 / 咖啡馆 / 白噪音），可随专注自动启停。
+- 接入 **Windows SMTC 系统媒体控制**（支持网易云、QQ 音乐、浏览器等），并针对 **酷狗音乐（`KuGou.exe`）** 提供原生窗口控制与 WASAPI 音频播放检测；同时支持专注完成轻柔提示音与前台应用使用分布追踪。
 
 ### 桌面独立悬浮窗 & 系统托盘
 - Windows 11 独立透明悬浮窗按内容自动贴合尺寸，胶囊主体由系统原生接管拖动，高分屏（125% / 200% 混合缩放）下无穿透失灵与尺寸膨胀。
@@ -127,7 +126,7 @@
 
 ## 视觉与交互设计
 
-- **磨砂毛玻璃材质**：全站统一使用单色硅砂微颗粒噪点（`--frost-grain`）与高半径柔光模糊，摒弃高饱和塑料渐变与冗余光晕。
+- **磨砂毛玻璃材质**：全站统一使用单色硅砂微颗粒噪点（`--frost-grain`）与高半径柔光模糊，支持在设置中实时调节 **毛玻璃透明度** 并同步至桌面悬浮窗。
 - **双主题 + 5 套矿物强调色**：内置 **Obsidian Dark** 与 **Crisp Studio Light**，提供「静谧晴蓝 / 浅空淡蓝 / 冰川青蓝 / 森屿青绿 / 暖阳琥珀」五组低饱和配色，主按钮采用哑光墨色质感。
 - **宽屏与高分屏自适应**：针对 `1440×900`、`1920×1080` 与 `2560×1440` 视口自适应缩放表盘、字号与双栏设置布局；统一纯矢量品牌图标（「深空钛曜 · 极简时间切环」）。
 - **干净无干扰的交互细节**：移除图表点击默认焦点黄框；所有多行输入框禁用手动拖拽拉伸角标，改为纵向内容自适应高度。
@@ -155,10 +154,10 @@
 TimeRecoder 为纯本地优先应用，**不连接任何后端服务器，不采集任何遥测数据**。在 Windows 上，所有业务数据与窗口状态均保存在：
 
 ```text
-%APPDATA%\TimeRecoder\
+%APPDATA%\com.timerecoder.desktop\
 ```
 
-包含 Dexie（IndexedDB）任务 / 日程 / 专注记录、偏好设置及 `window-state.json`。可在 **设置 → 数据与备份** 中随时导出或导入 JSON（兼容 v1 / v2 格式）。
+包含实时镜像的 `timerecoder-db.json`、窗口状态 `window-state.json` 及后台引擎状态；支持在 **设置 → 数据与备份** 中自定义存储位置并自动迁移，或随时导出 / 导入 JSON 备份（兼容 v1 / v2 格式）。从旧版 v1.0.3 升级时，程序会自动备份并迁移 `%APPDATA%\timerecoder\` 数据，校验通过后自动清理冗余备份与旧版缓存。
 
 ---
 
@@ -167,19 +166,19 @@ TimeRecoder 为纯本地优先应用，**不连接任何后端服务器，不采
 ### 常用命令
 
 ```bash
-npm install        # 安装依赖
-npm run dev        # 启动开发模式（Vite + Electron）
-npm run typecheck  # 渲染端 / Node / Electron 三端严格类型检查
-npm test           # 运行内置单元测试（esbuild + node:test）
-npm run build      # 类型检查 + Vite 生产构建 + 主进程编译
-npm run dist:win   # 本地打包 Windows x64 安装版与便携版
+npm install          # 安装依赖
+npm run tauri:dev    # 启动 Tauri 2 开发模式（Rust + Vite）
+npm run typecheck    # 渲染端 / Node / Electron 三端严格类型检查
+npm test             # 运行前端单元测试（esbuild + node:test）
+npm run tauri:build  # 本地打包 Windows x64 NSIS 安装包
 ```
 
 ### 目录结构
 
 ```text
 TimeRecoder/
-├── electron/             # 主进程（窗口状态、原生悬浮窗、托盘、WindowMonitor 常驻监测器）
+├── src-tauri/            # Tauri 2 Rust 原生后台（计时引擎、悬浮窗、媒体控制、数据迁移与存储）
+├── electron/             # 保留的旧版 Electron 实现（备份分支 electron-backup）
 ├── src/
 │   ├── assets/           # 品牌图标与双主题自然光影壁纸
 │   ├── components/       # 通用组件（SpatialBar、FocusDial、FloatingWidget、CommandPalette 等）
@@ -198,10 +197,10 @@ TimeRecoder/
 
 ### 自动发布 GitHub Release
 
-仓库已配置 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，推送形如 `v1.0.3` 的版本标签即可在 GitHub Actions（`windows-latest`）自动完成校验、打包并发布安装包与便携版到 Releases：
+仓库已配置 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，推送形如 `v1.0.4` 的版本标签即可在 GitHub Actions（`windows-latest`）自动完成前端校验、Rust 测试与 Tauri 2 NSIS 打包并发布到 Releases：
 
 ```bash
-git tag -a v1.0.3 -m "Release v1.0.3"
+git tag -a v1.0.4 -m "Release v1.0.4"
 git push origin master --tags
 ```
 

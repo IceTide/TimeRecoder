@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.3)'
+        description: 'Release tag (e.g. v1.0.4)'
         required: false
         type: string
 
@@ -30,20 +30,28 @@ jobs:
           node-version: 20
           cache: npm
 
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
       - name: Install dependencies
         run: npm ci
 
       - name: Type check
         run: npm run typecheck
 
-      - name: Run unit tests
+      - name: Run frontend unit tests
         run: npm test
 
-      - name: Build production bundles
-        run: npm run build
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Package Windows x64 installers
-        run: npx electron-builder --win --publish never
+      - name: Build Tauri 2 Windows NSIS installer
+        run: npx tauri build
 
       - name: Extract release notes from CHANGELOG.md
         shell: pwsh
@@ -64,7 +72,7 @@ jobs:
           } else {
             Set-Content -Path $notesPath -Value "TimeRecoder $tag Windows x64 release." -Encoding UTF8
           }
-          Add-Content -Path $notesPath -Value "`n---`n> 升级提示：启动新版前，请先在系统托盘右键退出正在运行的旧版本实例。" -Encoding UTF8
+          Add-Content -Path $notesPath -Value "`n---`n> 升级提示：启动新版前，请先在系统托盘右键退出正在运行的旧版本实例。从 v1.0.3 升级后首次启动会自动备份、复制校验并清理旧版缓存，并弹出更新内容介绍。" -Encoding UTF8
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -74,7 +82,4 @@ jobs:
           body_path: release-notes.md
           generate_release_notes: true
           files: |
-            release/TimeRecoder Setup *.exe
-            release/TimeRecoder *.exe
-            release/TimeRecoder Setup *.exe.blockmap
-            release/latest.yml
+            src-tauri/target/release/bundle/nsis/TimeRecoder_*_x64-setup.exe

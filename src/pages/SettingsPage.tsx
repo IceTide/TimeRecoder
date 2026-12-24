@@ -8,6 +8,7 @@ import Modal from '../components/Modal'
 import ObsidianSettings from '../components/ObsidianSettings'
 import appIcon from '../assets/app-icon.png'
 import { exportBackup, flushDiskDbSync, importBackup, validateBackup } from '../db/database'
+import { APP_FALLBACK_VERSION } from '../domain/changelog'
 import { DEFAULT_AUTO_RULES, makeRuleId } from '../domain/classify'
 import { blockRuleKey } from '../domain/focusGuard'
 import { learnedRuleKey, learnRules } from '../domain/smartClassify'
@@ -66,7 +67,7 @@ export default function SettingsPage() {
   const toggleFloating = useUIStore((s) => s.toggleFloating)
   const section: SettingsSection = route.type === 'settings' && route.section ? route.section : 'appearance'
 
-  const [version, setVersion] = useState('1.0.1')
+  const [version, setVersion] = useState(APP_FALLBACK_VERSION)
   const [newPreset, setNewPreset] = useState('')
   const [newRuleKw, setNewRuleKw] = useState('')
   const [newRuleCat, setNewRuleCat] = useState<TimeCategory>('focus')
@@ -1013,27 +1014,36 @@ export default function SettingsPage() {
 
           {section === 'about' && (
             <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <img
-                  src={appIcon}
-                  alt="TimeRecoder"
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: 11,
-                    display: 'block',
-                    boxShadow: '0 0 0 0.5px var(--border-strong), 0 4px 14px -2px rgba(0, 0, 0, 0.24)',
-                    flexShrink: 0,
-                  }}
-                />
-                <div>
-                  <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-strong)' }}>TimeRecoder</div>
-                  <div style={{ fontSize: 12.5, color: 'var(--text-faint)' }}>版本 v{version} · 本地优先桌面时间工作站</div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <img
+                    src={appIcon}
+                    alt="TimeRecoder"
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: 11,
+                      display: 'block',
+                      boxShadow: '0 0 0 0.5px var(--border-strong), 0 4px 14px -2px rgba(0, 0, 0, 0.24)',
+                      flexShrink: 0,
+                    }}
+                  />
+                  <div>
+                    <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-strong)' }}>TimeRecoder</div>
+                    <div style={{ fontSize: 12.5, color: 'var(--text-faint)' }}>版本 v{version} · 本地优先桌面时间工作站</div>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => useUIStore.getState().openWhatsNew(version, null)}
+                >
+                  查看更新日志
+                </button>
               </div>
               <div style={{ fontSize: 13.5, color: 'var(--text-sub)', lineHeight: 1.8 }}>
                 <div>专注、排程、任务、复盘一体闭环。</div>
-                <div>技术栈：{isTauri ? 'Tauri 2 (Rust + WebView2)' : 'Electron'} · React 18 · TypeScript · Zustand · Dexie · Recharts · Web Audio API</div>
+                <div>技术栈：{isTauri ? 'Tauri 2 (Rust + WebView2) · React 18 · TypeScript · Zustand · Dexie · Recharts' : 'Electron · React 18 · TypeScript · Zustand · Dexie · Recharts · Web Audio API'}</div>
                 <div style={{ color: 'var(--text-faint)', marginTop: 6 }}>
                   隐私声明：所有数据仅存储在本机，零云端上传、零外部追踪脚本、零第三方 API 依赖。
                 </div>

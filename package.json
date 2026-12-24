@@ -1,6 +1,6 @@
 {
   "name": "timerecoder",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "本地优先的桌面时间管理应用",
   "author": "Liu Yisong",
@@ -11,6 +11,7 @@
     "pomodoro",
     "productivity",
     "electron",
+    "tauri",
     "local-first",
     "time-management"
   ],

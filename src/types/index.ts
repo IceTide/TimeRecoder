@@ -447,6 +447,20 @@ export interface StorageMigrateResult {
   info: StorageInfo
 }
 
+export interface LegacyMigrationReport {
+  status: 'none' | 'migrated' | 'cleaned_cache' | 'kept_backup' | 'failed'
+  migrated: boolean
+  cleanedLegacyDir: boolean
+  targetDir: string
+  projectsCount: number
+  tasksCount: number
+  entriesCount: number
+  sessionsCount: number
+  eventsCount: number
+  backupPath: string | null
+  message: string | null
+}
+
 declare global {
   interface Window {
     electronAPI?: {
@@ -515,6 +529,7 @@ declare global {
       storageReadDb?: () => Promise<unknown | null>
       storageWriteDb?: (payload: unknown) => Promise<void>
       storageMigrate?: (targetDir: string) => Promise<StorageMigrateResult>
+      storageFinalizeLegacyMigration?: () => Promise<LegacyMigrationReport>
       storageOpenDir?: () => Promise<void>
     }
   }

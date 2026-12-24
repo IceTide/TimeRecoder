@@ -14,11 +14,13 @@ import { DEFAULT_WRITE_TIME, isValidWriteTime } from '../domain/obsidianLog'
 import { newSubtaskId, nextOccurrence } from '../domain/taskInput'
 import {
   ACCENT_STORAGE_KEY, AUTO_STORAGE_KEY, FOCUS_STORAGE_KEY, GLASS_OPACITY_STORAGE_KEY,
-  THEME_STORAGE_KEY,
+  LAST_SEEN_VERSION_KEY, THEME_STORAGE_KEY,
 } from '../domain/storageKeys'
+import { APP_FALLBACK_VERSION, shouldShowWhatsNew } from '../domain/changelog'
 import { applyGlassOpacityToDom, clampGlassOpacity, DEFAULT_GLASS_OPACITY } from '../domain/glass'
 import { playCompletionChime } from '../domain/chime'
 import { buildDemoDataset } from '../domain/demoData'
+import { showToast } from './useToastStore'
 import { useUIStore } from './useUIStore'
 import type {
   AccentPreset,
@@ -32,6 +34,7 @@ import type {
   FocusAppUsage,
   FocusMode,
   FocusSession,
+  LegacyMigrationReport,
   ObsidianConfig,
   Project,
   Task,
@@ -484,8 +487,12 @@ export const useStore = create<State>((set, get) => ({
 
   loadAll: async () => {
     const api = window.electronAPI
+    let migrationReport: LegacyMigrationReport | null = null
     if (api?.isTauri) {
-      await repo.hydrateFromDiskDb()
+      const hydrateRes = await repo.hydrateFromDiskDb()
+      if (api.storageFinalizeLegacyMigration && hydrateRes.diskReady) {
+        migrationReport = await api.storageFinalizeLegacyMigration().catch(() => null)
+      }
     }
     const [projects, tasks, entries, sessions, events, settingsRows] = await Promise.all([
       repo.getProjects(),
@@ -499,6 +506,27 @@ export const useStore = create<State>((set, get) => ({
     applyThemeToDom(settings.theme, settings.accent, settings.glassIntensity, settings.glassOpacity)
 
     const rowMap = new Map(settingsRows.map((r) => [r.key, r.value]))
+    const lastSeenFromDb = typeof rowMap.get('lastSeenVersion') === 'string'
+      ? (rowMap.get('lastSeenVersion') as string)
+      : null
+    let lastSeenLocal: string | null = null
+    try {
+      lastSeenLocal = localStorage.getItem(LAST_SEEN_VERSION_KEY)
+    } catch {
+      // ignore storage restrictions
+    }
+    const lastSeen = lastSeenFromDb ?? lastSeenLocal
+    const currentVersion = (await api?.getVersion?.().catch(() => '')) || APP_FALLBACK_VERSION
+
+    const notifyReleaseOrMigration = () => {
+      if (shouldShowWhatsNew(currentVersion, lastSeen)) {
+        useUIStore.getState().openWhatsNew(currentVersion, migrationReport)
+      } else if (migrationReport?.migrated) {
+        showToast('已自动从 v1.0.3 备份并迁移本地数据，冗余缓存已清理', { variant: 'success' })
+      } else if (migrationReport?.status === 'kept_backup') {
+        showToast('旧版数据迁移未自动清理，已完整保留备份以便核查', { variant: 'warning' })
+      }
+    }
 
     if (api?.isTauri && api.getEngineSnapshot) {
       savePersistedFocus(null)
@@ -532,6 +560,7 @@ export const useStore = create<State>((set, get) => ({
         // ignore transient IPC error during load
       }
       set({ loaded: true })
+      notifyReleaseOrMigration()
       return
     }
 
@@ -552,6 +581,7 @@ export const useStore = create<State>((set, get) => ({
       dismissedRuleKeys: sanitizeDismissedKeys(rowMap.get('classifyLearnedDismissed')),
       loaded: true,
     })
+    notifyReleaseOrMigration()
   },
 
   updateSettings: async (patch) => {

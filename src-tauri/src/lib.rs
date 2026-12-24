@@ -179,15 +179,18 @@ pub fn run() {
         )
         .setup(|app| {
             let handle = app.handle().clone();
+            let migration_state = storage::prepare_legacy_electron_migration(&handle);
             let data_dir = storage::load_initial_data_dir(&handle);
             let saved = load_window_state_from_dir(&data_dir);
-            app.manage(AppState::new(saved, data_dir.clone()));
+            app.manage(AppState::new(saved, data_dir.clone(), migration_state));
             app.manage(EngineHandle::new(data_dir));
             app.manage(media_control::MediaControlHandle::new());
             engine::seed_initial_caches(&handle);
 
             if let Some(win) = app.get_webview_window("main") {
                 configure_main_window(&handle, &win, true);
+            } else {
+                let _ = create_main_window(&handle, true);
             }
 
             let _ = tray::init_tray(&handle);
@@ -250,6 +253,7 @@ pub fn run() {
             commands::storage_read_db,
             commands::storage_write_db,
             commands::storage_migrate,
+            commands::storage_finalize_legacy_migration,
             commands::storage_open_dir,
         ])
         .build(tauri::generate_context!())

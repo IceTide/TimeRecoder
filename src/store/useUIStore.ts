@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { AnalyticsTab, EventType, SettingsSection, ViewRoute } from '../types'
+import { APP_FALLBACK_VERSION } from '../domain/changelog'
+import type { AnalyticsTab, EventType, LegacyMigrationReport, SettingsSection, ViewRoute } from '../types'
 import { SIDEBAR_COLLAPSED_KEY_SAFE } from './uiPrefs'
 
 export interface DueEventPrompt {
@@ -25,6 +26,9 @@ interface UIState {
   editingProjectId: number | 'new' | null
   dueEventPrompt: DueEventPrompt | null
   focusGuardLastHit: string | null
+  whatsNewOpen: boolean
+  whatsNewVersion: string
+  whatsNewMigration: LegacyMigrationReport | null
   navigate: (route: ViewRoute) => void
   setAnalyticsTab: (tab: AnalyticsTab, clientProjectId?: number | 'all') => void
   setSettingsSection: (section: SettingsSection) => void
@@ -39,6 +43,8 @@ interface UIState {
   toggleSidebar: () => void
   openProjectModal: (target: number | 'new') => void
   closeProjectModal: () => void
+  openWhatsNew: (version?: string, migration?: LegacyMigrationReport | null) => void
+  closeWhatsNew: () => void
 }
 
 function readInitialCollapsed(): boolean {
@@ -59,6 +65,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   editingProjectId: null,
   dueEventPrompt: null,
   focusGuardLastHit: null,
+  whatsNewOpen: false,
+  whatsNewVersion: APP_FALLBACK_VERSION,
+  whatsNewMigration: null,
 
   navigate: (route) => set({ route }),
 
@@ -110,4 +119,11 @@ export const useUIStore = create<UIState>((set, get) => ({
 
   openProjectModal: (target) => set({ editingProjectId: target }),
   closeProjectModal: () => set({ editingProjectId: null }),
+  openWhatsNew: (version, migration = null) =>
+    set({
+      whatsNewOpen: true,
+      whatsNewVersion: version || APP_FALLBACK_VERSION,
+      whatsNewMigration: migration,
+    }),
+  closeWhatsNew: () => set({ whatsNewOpen: false }),
 }))

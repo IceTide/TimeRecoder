@@ -1,6 +1,6 @@
 [package]
 name = "timerecoder"
-version = "1.0.3"
+version = "1.0.4"
 description = "本地优先的桌面时间管理应用"
 authors = ["Liu Yisong"]
 edition = "2021"

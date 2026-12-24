@@ -55,24 +55,27 @@ function hasTauriDiskStorage(): boolean {
   )
 }
 
-export async function flushDiskDbSync(): Promise<void> {
-  if (!hasTauriDiskStorage() || diskSyncSuspended || !diskHydrated) return
+export async function flushDiskDbSync(): Promise<boolean> {
+  if (!hasTauriDiskStorage() || diskSyncSuspended || !diskHydrated) return false
   if (diskSyncTimer) {
     window.clearTimeout(diskSyncTimer)
     diskSyncTimer = 0
   }
+  let ok = false
   const run = async () => {
     const api = window.electronAPI
     if (!api?.storageWriteDb || diskSyncSuspended || !diskHydrated) return
     try {
       const payload = await exportBackup()
       await api.storageWriteDb(payload)
+      ok = true
     } catch {
       // 写入失败时保留 IndexedDB 副本，下次操作继续重试
     }
   }
   diskSyncChain = diskSyncChain.then(run, run)
   await diskSyncChain
+  return ok
 }
 
 function scheduleDiskDbSync(): void {
@@ -84,13 +87,13 @@ function scheduleDiskDbSync(): void {
   }, 60)
 }
 
-export async function hydrateFromDiskDb(): Promise<boolean> {
+export async function hydrateFromDiskDb(): Promise<{ hydratedFromDisk: boolean; diskReady: boolean }> {
   if (
     typeof window === 'undefined' ||
     !window.electronAPI?.isTauri ||
     !window.electronAPI?.storageReadDb
   ) {
-    return false
+    return { hydratedFromDisk: false, diskReady: false }
   }
   try {
     const raw = await window.electronAPI.storageReadDb()
@@ -102,14 +105,14 @@ export async function hydrateFromDiskDb(): Promise<boolean> {
         diskSyncSuspended = false
       }
       diskHydrated = true
-      return true
+      return { hydratedFromDisk: true, diskReady: true }
     }
   } catch {
     // 若磁盘文件异常则回退当前 IndexedDB 并尝试重新同步
   }
   diskHydrated = true
-  await flushDiskDbSync()
-  return false
+  const flushed = await flushDiskDbSync()
+  return { hydratedFromDisk: false, diskReady: flushed }
 }
 
 // ---------- 项目 ----------

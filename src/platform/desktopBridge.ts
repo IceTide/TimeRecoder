@@ -10,6 +10,7 @@ import type {
   EngineStartFocusOptions,
   FloatingCommand,
   FloatingStatePayload,
+  LegacyMigrationReport,
   MediaControlAction,
   MediaStatePayload,
   StorageInfo,
@@ -163,6 +164,8 @@ export function initDesktopBridge(): void {
     storageWriteDb: (payload: unknown) => invoke<void>('storage_write_db', { payload }),
     storageMigrate: (targetDir: string) =>
       invoke<StorageMigrateResult>('storage_migrate', { targetDir }),
+    storageFinalizeLegacyMigration: () =>
+      invoke<LegacyMigrationReport>('storage_finalize_legacy_migration'),
     storageOpenDir: () => invoke<void>('storage_open_dir'),
   }
 }
