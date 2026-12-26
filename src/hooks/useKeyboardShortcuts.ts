@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
+import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
+import { showToast } from '../store/useToastStore'
 
 function isTypingTarget(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false
@@ -21,6 +23,19 @@ export function useKeyboardShortcuts() {
       if (mod && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault()
         void ui.toggleFloating()
+        return
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'l' && !window.electronAPI?.isTauri) {
+        e.preventDefault()
+        const s = useStore.getState()
+        const next = !s.settings.floatingLocked
+        void s.updateSettings({ floatingLocked: next })
+        showToast(
+          next
+            ? '悬浮窗已锁定（鼠标穿透），按 Ctrl+Shift+L 可随时解锁'
+            : '悬浮窗已解锁',
+          { variant: 'info' },
+        )
         return
       }
       if (mod && e.key === ',') {

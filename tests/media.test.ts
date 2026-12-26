@@ -6,6 +6,7 @@ import {
   fmtMediaTime,
   formatMediaSubtitle,
 } from '../src/domain/media'
+import { buildEngineContextPayload, DEFAULT_SETTINGS } from '../src/store/useStore'
 
 test('calcInterpolatedPosition interpolates timeline only when playing', () => {
   const playing = {
@@ -42,4 +43,24 @@ test('formatMediaSubtitle handles graceful fallbacks', () => {
   assert.equal(formatMediaSubtitle('', 'Album Only', 'QQ音乐'), 'Album Only')
   assert.equal(formatMediaSubtitle('', '', 'Edge'), 'Edge')
   assert.equal(formatMediaSubtitle('', '', ''), '系统媒体')
+})
+
+test('autoPauseMediaOnFocus defaults to false and syncs into engine context', () => {
+  assert.equal(DEFAULT_SETTINGS.autoPauseMediaOnFocus, false)
+
+  const baseState = {
+    settings: DEFAULT_SETTINGS,
+    tasks: [],
+    projects: [],
+    events: [],
+    entries: [],
+    sessions: [],
+  }
+  assert.equal(buildEngineContextPayload(baseState).settings.autoPauseMediaOnFocus, false)
+
+  const enabledPayload = buildEngineContextPayload({
+    ...baseState,
+    settings: { ...DEFAULT_SETTINGS, autoPauseMediaOnFocus: true },
+  })
+  assert.equal(enabledPayload.settings.autoPauseMediaOnFocus, true)
 })

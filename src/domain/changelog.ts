@@ -1,4 +1,4 @@
-export const APP_FALLBACK_VERSION = '1.0.4'
+export const APP_FALLBACK_VERSION = '1.0.5'
 
 export interface ReleaseHighlight {
   icon: 'cpu' | 'music' | 'storage' | 'clock'
@@ -16,6 +16,39 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: '1.0.5',
+    date: '2026-12-26',
+    headline: '持续循环专注、全穿透悬浮窗与无感迁移修复',
+    summary: '专注与休息闭环全面升级，修复 v1.0.3 自动迁移并支持一键直编项目任务。',
+    highlights: [
+      {
+        icon: 'clock',
+        title: '持续模式与并行多任务专注',
+        description: '开启持续模式后，专注到期前 1 分钟主动询问延时，手动确认进入休息与下一轮专注；支持单轮并行推进多项待办。',
+      },
+      {
+        icon: 'cpu',
+        title: '悬浮窗锁定穿透与沉浸休息态',
+        description: '新增全穿透锁定（Ctrl+Shift+L）、透明度/大小调节、待办与今日日程卡片、专注完成休息提醒及森屿绿呼吸休息态。',
+      },
+      {
+        icon: 'storage',
+        title: 'v1.0.3 自动无感迁移与孤儿库抢救',
+        description: '纯 Rust 重映射旧版 IndexedDB LevelDB 源标识，首次启动无感恢复全部历史数据，并可自动抢救曾受 1.0.4 影响的残留数据。',
+      },
+      {
+        icon: 'music',
+        title: '项目任务直编与专注媒体联动',
+        description: '项目详情页支持点击编辑详情、双击行内改名与一键切优先级；专注启动时支持可选自动暂停外部音乐播放。',
+      },
+    ],
+    improvements: [
+      '全局隐藏视觉冗余滚动条并保留滚轮/触控板流畅滚动，设置左侧导航栏固定停靠',
+      '优化待办多任务选择列表滚轮滚动、排期弹窗与日程冲突防重复提示',
+      '「设置 → 关于」新增 GitHub 仓库入口，并优化 Windows 原生窗口拖动与后台能耗',
+    ],
+  },
   {
     version: '1.0.4',
     date: '2026-12-24',

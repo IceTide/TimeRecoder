@@ -37,10 +37,12 @@ describe('changelog helpers', () => {
   })
 
   it('returns release notes for the current version with safe fallback', () => {
-    const note = getReleaseNoteForVersion('v1.0.4')
+    const note = getReleaseNoteForVersion('v1.0.5')
     assert.equal(note.version, APP_FALLBACK_VERSION)
     assert.equal(note.highlights.length, 4)
     assert.ok(note.improvements.length >= 3)
+    const prev = getReleaseNoteForVersion('1.0.4')
+    assert.equal(prev.version, '1.0.4')
     const fallback = getReleaseNoteForVersion('9.9.9')
     assert.equal(fallback.version, APP_FALLBACK_VERSION)
   })

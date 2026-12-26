@@ -6,10 +6,16 @@ import { showToast } from '../store/useToastStore'
 import { fmtClock } from '../domain/time'
 import { playCompletionChime } from '../domain/chime'
 import { computeAutoPollIntervalSec } from '../domain/focusApps'
+import { selectFloatingTodos } from '../domain/floatingTodos'
+import { selectFloatingSchedule } from '../domain/floatingSchedule'
+import { formatParallelTasksLabel, getLinkedTaskIds, resolveFocusProjectId } from '../domain/focusTasks'
 import {
-  calcEventFocusMinutes, eventTriggerKey, findDueScheduleEvent, shouldAutoStartSchedule,
+  calcEventFocusMinutes, eventTriggerKey, findDueScheduleEvent,
+  isScheduleEventAlreadyActive, shouldAutoStartSchedule,
 } from '../domain/scheduleTrigger'
-import type { EngineEvent, EventType, FloatingCommand, FloatingStatePayload, FloatingUpcomingEvent } from '../types'
+import type {
+  EngineEvent, EventType, FloatingCommand, FloatingCompletedPrompt, FloatingStatePayload, FloatingUpcomingEvent,
+} from '../types'
 
 const handledScheduleKeys = new Set<string>()
 const snoozedScheduleMap = new Map<string, number>()
@@ -71,7 +77,12 @@ export function buildFloatingPayload(
   )
 
   const upcomingRaw = cur.events
-    .filter((ev) => ev.endAt > now && ev.startAt >= now - 3 * 60_000 && ev.startAt <= now + 10 * 60_000)
+    .filter((ev) => (
+      ev.endAt > now
+      && ev.startAt >= now - 3 * 60_000
+      && ev.startAt <= now + 10 * 60_000
+      && !isScheduleEventAlreadyActive(ev, cur.focus, Boolean(cur.breakTimer), cur.tasks)
+    ))
     .sort((a, b) => a.startAt - b.startAt)[0]
 
   const upcomingEvent: FloatingUpcomingEvent | null = upcomingRaw
@@ -90,10 +101,41 @@ export function buildFloatingPayload(
       }
     : null
 
+  const activeFocusTaskIds = getLinkedTaskIds(cur.focus)
+  const { items: todos, totalCount: totalTodoCount } = selectFloatingTodos(
+    cur.tasks,
+    cur.projects,
+    activeFocusTaskIds,
+  )
+  const { items: scheduleEvents, totalCount: totalScheduleCount } = selectFloatingSchedule(
+    cur.events,
+    now,
+    defaultMin,
+  )
+
+  const shortBreakMin = Math.max(1, Math.min(60, Math.round(cur.settings.shortBreakMin || 5)))
+  const longBreakMin = Math.max(5, Math.min(90, Math.round(cur.settings.longBreakMin || 15)))
+  const longBreakEvery = Math.max(2, Math.round(cur.settings.longBreakEvery || 4))
+  const completedPrompt: FloatingCompletedPrompt | null = !cur.focus && !cur.breakTimer && cur.completedBanner
+    ? {
+        sessionId: cur.completedBanner.sessionId,
+        durationSec: cur.completedBanner.durationSec,
+        status: cur.completedBanner.status,
+        taskTitle: cur.completedBanner.taskTitle,
+        taskCount: getLinkedTaskIds(cur.completedBanner).length,
+        shortBreakMin,
+        longBreakMin,
+        recommendedBreak: todaySessions > 0 && todaySessions % longBreakEvery === 0 ? 'long' : 'short',
+        completedAt: cur.completedBanner.completedAt,
+      }
+    : null
+
   const base = {
     theme: cur.settings.theme,
     accent: cur.settings.accent,
     glassOpacity: cur.settings.glassOpacity,
+    floatingOpacity: cur.settings.floatingOpacity,
+    floatingScale: cur.settings.floatingScale,
     defaultMin,
     todayFocusSec,
     dailyFocusGoalMin,
@@ -101,14 +143,26 @@ export function buildFloatingPayload(
     todaySessions,
     overdueBreak,
     upcomingEvent,
+    completedPrompt,
+    endingSoonPrompt: cur.endingSoonPrompt,
+    breakCompletedPrompt: !cur.focus && !cur.breakTimer && cur.settings.continuousMode ? cur.breakCompletedPrompt : null,
+    continuousMode: cur.settings.continuousMode,
     presets: presets.length ? presets : [25, 50, 90],
     widgetStyle: cur.settings.floatingWidgetStyle,
     autoHideOnHover: cur.settings.floatingAutoHide,
+    locked: cur.settings.floatingLocked,
+    showTodos: cur.settings.floatingShowTodos,
+    todos,
+    totalTodoCount,
+    focusTaskId: activeFocusTaskIds[0] ?? null,
+    focusTaskIds: activeFocusTaskIds,
+    showSchedule: cur.settings.floatingShowSchedule,
+    scheduleEvents,
+    totalScheduleCount,
   }
 
   if (cur.focus) {
-    const task = cur.focus.taskId !== undefined ? cur.tasks.find((t) => t.id === cur.focus!.taskId) : undefined
-    const projId = cur.focus.projectId ?? task?.projectId
+    const projId = resolveFocusProjectId(cur.tasks, activeFocusTaskIds, cur.focus.projectId)
     const project = projId !== undefined ? cur.projects.find((p) => p.id === projId) : undefined
     const timeText = cur.focus.mode === 'stopwatch'
       ? fmtClock(cur.focus.elapsedSec)
@@ -116,12 +170,13 @@ export function buildFloatingPayload(
     const progress = cur.focus.mode === 'stopwatch'
       ? Math.min(100, (cur.focus.elapsedSec / 3600) * 100)
       : Math.min(100, (cur.focus.elapsedSec / Math.max(1, cur.focus.plannedMin * 60)) * 100)
+    const fallbackLabel = cur.focus.customLabel || (cur.focus.mode === 'stopwatch' ? '自由正计时' : '自由专注')
     return {
       ...base,
       active: true,
       paused: cur.focus.segmentStartAt === null,
       mode: 'focus',
-      label: task?.title || cur.focus.customLabel || (cur.focus.mode === 'stopwatch' ? '自由正计时' : '自由专注'),
+      label: formatParallelTasksLabel(cur.tasks, activeFocusTaskIds, fallbackLabel),
       projectName: project?.name,
       projectColor: project?.color,
       timeText,
@@ -166,6 +221,9 @@ export function useGlobalTimers() {
   const loaded = useStore((s) => s.loaded)
   const focus = useStore((s) => s.focus)
   const breakTimer = useStore((s) => s.breakTimer)
+  const completedBanner = useStore((s) => s.completedBanner)
+  const endingSoonPrompt = useStore((s) => s.endingSoonPrompt)
+  const breakCompletedPrompt = useStore((s) => s.breakCompletedPrompt)
   const settings = useStore((s) => s.settings)
   const events = useStore((s) => s.events)
   const entries = useStore((s) => s.entries)
@@ -178,21 +236,23 @@ export function useGlobalTimers() {
   const lastEngineCtxKeyRef = useRef<string>('')
   const checkingScheduleRef = useRef<boolean>(false)
   const prevFocusSessionIdRef = useRef<number | null | undefined>(undefined)
+  const notifiedEndingSoonKeyRef = useRef<string | null>(null)
   const floatingOpenRef = useRef<boolean>(false)
 
   const buildTraySnapshot = () => {
     const cur = useStore.getState()
     const defaultMin = cur.settings.focusPresets[0] || 25
     if (cur.focus) {
-      const task = cur.focus.taskId !== undefined ? cur.tasks.find((t) => t.id === cur.focus!.taskId) : undefined
+      const focusTaskIds = getLinkedTaskIds(cur.focus)
       const timeText = cur.focus.mode === 'stopwatch'
         ? fmtClock(cur.focus.elapsedSec)
         : fmtClock(Math.max(0, cur.focus.plannedMin * 60 - cur.focus.elapsedSec))
+      const fallbackLabel = cur.focus.customLabel || (cur.focus.mode === 'stopwatch' ? '自由正计时' : '自由专注')
       return {
         active: true,
         paused: cur.focus.segmentStartAt === null,
         mode: 'focus' as const,
-        label: task?.title || cur.focus.customLabel || (cur.focus.mode === 'stopwatch' ? '自由正计时' : '自由专注'),
+        label: formatParallelTasksLabel(cur.tasks, focusTaskIds, fallbackLabel),
         timeText,
         defaultMin,
       }
@@ -231,7 +291,13 @@ export function useGlobalTimers() {
     }
     if (!needFloating) return
     const payload = trayPayload as FloatingStatePayload
-    const floatKey = `${trayKey}|${payload.theme}|${payload.accent}|${payload.glassOpacity ?? 60}|${payload.todayFocusSec}|${payload.todayGoalPct}|${payload.overdueBreak}|${payload.upcomingEvent?.id ?? ''}:${payload.upcomingEvent?.type ?? ''}:${payload.upcomingEvent?.plannedMin ?? ''}:${payload.upcomingEvent?.minsUntil ?? ''}:${payload.upcomingEvent?.isLive ?? ''}|${payload.widgetStyle}|${payload.autoHideOnHover}|${payload.presets.join(',')}`
+    const todoSig = (payload.todos ?? [])
+      .map((t) => `${t.id}:${t.status}:${t.priority}:${t.title}:${t.projectColor ?? ''}:${t.estimatedMin ?? ''}:${t.dueDate ?? ''}:${t.isFocusing ? 1 : 0}`)
+      .join(',')
+    const schedSig = (payload.scheduleEvents ?? [])
+      .map((e) => `${e.id}:${e.title}:${e.startAt}:${e.endAt}:${e.plannedMin}:${e.isLive ? 1 : 0}:${e.isPast ? 1 : 0}:${e.color}`)
+      .join(',')
+    const floatKey = `${trayKey}|${payload.theme}|${payload.accent}|${payload.glassOpacity ?? 60}|${payload.floatingOpacity ?? 76}|${payload.floatingScale ?? 100}|${payload.todayFocusSec}|${payload.todayGoalPct}|${payload.overdueBreak}|${payload.upcomingEvent?.id ?? ''}:${payload.upcomingEvent?.type ?? ''}:${payload.upcomingEvent?.plannedMin ?? ''}:${payload.upcomingEvent?.minsUntil ?? ''}:${payload.upcomingEvent?.isLive ?? ''}|${payload.completedPrompt?.sessionId ?? ''}:${payload.completedPrompt?.recommendedBreak ?? ''}:${payload.completedPrompt?.shortBreakMin ?? ''}:${payload.completedPrompt?.longBreakMin ?? ''}|${payload.endingSoonPrompt?.promptKey ?? ''}:${payload.endingSoonPrompt?.remainingSec ?? ''}|${payload.breakCompletedPrompt?.completedAt ?? ''}:${payload.breakCompletedPrompt?.nextFocusMin ?? ''}|${payload.continuousMode ? 1 : 0}|${payload.widgetStyle}|${payload.autoHideOnHover}|${payload.locked ? 1 : 0}|${payload.presets.join(',')}|${payload.showTodos ? 1 : 0}|${payload.totalTodoCount ?? 0}|${(payload.focusTaskIds ?? []).join(',')}|${todoSig}|${payload.showSchedule ? 1 : 0}|${payload.totalScheduleCount ?? 0}|${schedSig}`
     if (floatKey !== lastFloatKeyRef.current) {
       lastFloatKeyRef.current = floatKey
       api.syncFloatingState?.(payload)
@@ -319,6 +385,25 @@ export function useGlobalTimers() {
           } else {
             showToast(`日程提醒：「${prompt.title}」`, { variant: 'info', durationMs: 8000 })
           }
+        } else if (evt.type === 'floating-lock-changed') {
+          showToast(
+            evt.locked
+              ? '悬浮窗已锁定（鼠标穿透），按 Ctrl+Shift+L 可随时解锁'
+              : '悬浮窗已解锁，恢复拖拽与点击交互',
+            { variant: 'info' },
+          )
+        } else if (evt.type === 'focus-ending-soon') {
+          showToast(`「${evt.label}」即将结束（剩余约 1 分钟），需要延长专注吗？`, {
+            variant: 'info',
+            durationMs: 8000,
+            action: {
+              label: '+5m',
+              onClick: () => {
+                useStore.getState().extendFocus(5)
+                showToast('已延长 5 分钟', { variant: 'success' })
+              },
+            },
+          })
         }
       }))
     }
@@ -336,6 +421,14 @@ export function useGlobalTimers() {
         }
         if (action === 'goto-settings') {
           ui.navigate({ type: 'settings' })
+          return
+        }
+        if (action === 'goto-todo') {
+          ui.navigate({ type: 'todo' })
+          return
+        }
+        if (action === 'goto-schedule') {
+          ui.navigate({ type: 'schedule' })
           return
         }
         if (action === 'toggle-mini') {
@@ -413,7 +506,7 @@ export function useGlobalTimers() {
   useEffect(() => {
     if (isTauri || !loaded) return
     pushSyncNow()
-  }, [isTauri, loaded, focus?.sessionId, focus?.segmentStartAt, focus?.taskId, breakTimer?.startedAt, settings, events, entries, tasks])
+  }, [isTauri, loaded, focus?.sessionId, focus?.segmentStartAt, focus?.taskId, breakTimer?.startedAt, completedBanner?.sessionId, endingSoonPrompt?.promptKey, breakCompletedPrompt?.completedAt, settings, events, entries, tasks])
 
   // 开始新专注时自动浮出桌面悬浮窗（不抢占焦点）；忽略初始恢复的旧会话
   useEffect(() => {
@@ -458,6 +551,9 @@ export function useGlobalTimers() {
       const key = eventTriggerKey(due)
       handledScheduleKeys.add(key)
       snoozedScheduleMap.delete(key)
+      if (isScheduleEventAlreadyActive(due, state.focus, Boolean(state.breakTimer), state.tasks)) {
+        return
+      }
       const mins = calcEventFocusMinutes(due, now, state.settings.focusPresets[0] || 25)
       const customLabel = due.taskId === undefined ? due.title : undefined
 
@@ -577,6 +673,22 @@ export function useGlobalTimers() {
         if (state.focus.segmentStartAt !== null) {
           state.tickFocus()
           const latest = useStore.getState().focus
+          const ending = useStore.getState().endingSoonPrompt
+          if (ending && notifiedEndingSoonKeyRef.current !== ending.promptKey) {
+            notifiedEndingSoonKeyRef.current = ending.promptKey
+            void window.electronAPI?.notify?.('专注即将结束（剩余 1 分钟）', `正在「${ending.label}」，需要延长 5 / 10 / 15 分钟吗？`)
+            showToast(`「${ending.label}」即将结束（剩余约 1 分钟），是否延时？`, {
+              variant: 'info',
+              durationMs: 8000,
+              action: {
+                label: '+5m',
+                onClick: () => {
+                  useStore.getState().extendFocus(5)
+                  showToast('已延长 5 分钟', { variant: 'success' })
+                },
+              },
+            })
+          }
           if (latest && latest.mode === 'countdown' && latest.elapsedSec >= latest.plannedMin * 60) {
             void state.finishFocus('completed').then((booked) => {
               if (booked !== undefined) {
@@ -594,10 +706,16 @@ export function useGlobalTimers() {
         state.tickBreak()
         const latestBreak = useStore.getState().breakTimer
         if (latestBreak && latestBreak.elapsedSec >= latestBreak.plannedMin * 60) {
-          state.skipBreak()
+          state.completeBreak()
           if (state.settings.playCompletionSound) playCompletionChime('break')
-          void window.electronAPI?.notify?.('休息结束', '准备好继续下一段专注了吗？')
-          showToast('休息结束，随时可以继续专注', { variant: 'info' })
+          void window.electronAPI?.notify?.(
+            '休息结束',
+            state.settings.continuousMode ? '点击悬浮窗或主窗口确认进入下一轮专注' : '准备好继续下一段专注了吗？',
+          )
+          showToast(
+            state.settings.continuousMode ? '休息结束，请确认进入下一轮专注' : '休息结束，随时可以继续专注',
+            { variant: 'info' },
+          )
           lastBreakReminderRef.current = Date.now()
         }
       }
@@ -649,6 +767,7 @@ export function useGlobalTimers() {
             mode: 'countdown',
             plannedMin: min,
             taskId: cmd.taskId,
+            taskIds: cmd.taskIds,
             projectId: cmd.projectId,
             customLabel: cmd.label,
             replaceActive: cmd.replaceActive,
@@ -656,6 +775,12 @@ export function useGlobalTimers() {
           showToast(cmd.replaceActive ? `已切换为 ${min} 分钟日程专注` : `已开始 ${min} 分钟专注`, { variant: 'success' })
         } else {
           ui.navigate({ type: 'focus' })
+        }
+        return
+      }
+      if (cmd.type === 'toggle-focus-task') {
+        if (s.focus) {
+          s.toggleFocusTask(cmd.taskId)
         }
         return
       }
@@ -677,13 +802,39 @@ export function useGlobalTimers() {
       if (cmd.type === 'pause') { s.pauseFocus(); return }
       if (cmd.type === 'resume') { s.resumeFocus(); return }
       if (cmd.type === 'extend') { s.extendFocus(cmd.minutes); showToast(`已延长 ${cmd.minutes} 分钟`); return }
+      if (cmd.type === 'extend-break') { s.extendBreak(cmd.minutes); showToast(`休息已延长 ${cmd.minutes} 分钟`, { variant: 'info' }); return }
       if (cmd.type === 'finish') {
         if (s.focus) void s.finishFocus('aborted').then(() => showToast('专注已结束并记录'))
         return
       }
       if (cmd.type === 'skip-break') { s.skipBreak(); return }
+      if (cmd.type === 'dismiss-completed') { s.dismissCompletedBanner(); return }
+      if (cmd.type === 'dismiss-ending-soon') { s.dismissEndingSoon(cmd.promptKey); return }
+      if (cmd.type === 'dismiss-break-completed') { s.dismissBreakCompleted(); return }
+      if (cmd.type === 'confirm-next-focus') { void s.confirmNextFocus(); return }
+      if (cmd.type === 'set-continuous-mode') { void s.updateSettings({ continuousMode: cmd.enabled }); return }
       if (cmd.type === 'set-style') { void s.updateSettings({ floatingWidgetStyle: cmd.style }); return }
       if (cmd.type === 'set-auto-hide') { void s.updateSettings({ floatingAutoHide: cmd.enabled }); return }
+      if (cmd.type === 'set-locked') {
+        void s.updateSettings({ floatingLocked: cmd.enabled })
+        showToast(
+          cmd.enabled
+            ? '悬浮窗已锁定（鼠标穿透），按 Ctrl+Shift+L 可随时解锁'
+            : '悬浮窗已解锁',
+          { variant: 'info' },
+        )
+        return
+      }
+      if (cmd.type === 'set-show-todos') { void s.updateSettings({ floatingShowTodos: cmd.enabled }); return }
+      if (cmd.type === 'set-show-schedule') { void s.updateSettings({ floatingShowSchedule: cmd.enabled }); return }
+      if (cmd.type === 'set-floating-opacity') { void s.updateSettings({ floatingOpacity: cmd.opacity }); return }
+      if (cmd.type === 'set-floating-scale') { void s.updateSettings({ floatingScale: cmd.scale }); return }
+      if (cmd.type === 'complete-task') {
+        void s.completeTask(cmd.taskId).then(() => showToast('已完成待办任务', { variant: 'success' }))
+        return
+      }
+      if (cmd.type === 'open-todos') { ui.navigate({ type: 'todo' }); return }
+      if (cmd.type === 'open-schedule') { ui.navigate({ type: 'schedule' }); return }
       if (cmd.type === 'media-toggle') { void api.mediaControl?.('toggle'); return }
       if (cmd.type === 'media-prev') { void api.mediaControl?.('previous'); return }
       if (cmd.type === 'media-next') { void api.mediaControl?.('next') }

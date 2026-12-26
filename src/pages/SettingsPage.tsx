@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
-  Activity, BookOpen, Database, Download, FolderOpen, Info, Keyboard, Moon, Palette,
+  Activity, BookOpen, Database, Download, ExternalLink, FolderOpen, Info, Keyboard, Moon, Palette,
   Plus, RotateCcw, ShieldCheck, SlidersHorizontal, Sun, Timer, Trash2, Upload, Volume2,
 } from 'lucide-react'
 import EmptyState from '../components/EmptyState'
@@ -16,13 +16,24 @@ import { entriesToCsv } from '../domain/analytics'
 import { exportReport } from '../domain/reportExport'
 import { playCompletionChime } from '../domain/chime'
 import {
-  applyGlassOpacityToDom, DEFAULT_GLASS_OPACITY, MAX_GLASS_OPACITY, MIN_GLASS_OPACITY,
+  applyGlassOpacityToDom,
+  DEFAULT_FLOATING_OPACITY,
+  DEFAULT_FLOATING_SCALE,
+  DEFAULT_GLASS_OPACITY,
+  MAX_FLOATING_OPACITY,
+  MAX_FLOATING_SCALE,
+  MAX_GLASS_OPACITY,
+  MIN_FLOATING_OPACITY,
+  MIN_FLOATING_SCALE,
+  MIN_GLASS_OPACITY,
 } from '../domain/glass'
 import { CATEGORY_LABEL, CATEGORY_LIST } from '../domain/time'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import type { AccentPreset, BlockRule, ClassifyRule, SettingsSection, StorageInfo, TimeCategory } from '../types'
+
+const GITHUB_REPO_URL = 'https://github.com/IceTide/TimeRecoder'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
   { id: 'appearance', label: '外观与主题', icon: Palette },
@@ -79,8 +90,13 @@ export default function SettingsPage() {
   const [migratingStorage, setMigratingStorage] = useState(false)
   const [glassOpacityDraft, setGlassOpacityDraft] = useState(settings.glassOpacity)
   const glassOpacityTimerRef = useRef<number | null>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const isTauri = Boolean(window.electronAPI?.isTauri)
   const isWin = /win/i.test(navigator.platform || navigator.userAgent)
+
+  useEffect(() => {
+    panelRef.current?.scrollTo({ top: 0 })
+  }, [section])
 
   useEffect(() => {
     setGlassOpacityDraft(settings.glassOpacity)
@@ -230,6 +246,16 @@ export default function SettingsPage() {
     }
   }
 
+  const openExternalUrl = (url: string) => {
+    if (window.electronAPI?.openExternal) {
+      void window.electronAPI.openExternal(url).catch(() => {
+        window.open(url, '_blank', 'noopener,noreferrer')
+      })
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+  }
+
   return (
     <div className="page-container settings-page">
       <div className="page-header">
@@ -256,7 +282,7 @@ export default function SettingsPage() {
           })}
         </nav>
 
-        <div className="settings-panel">
+        <div ref={panelRef} className="settings-panel">
           {section === 'appearance' && (
             <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div>
@@ -404,6 +430,104 @@ export default function SettingsPage() {
 
               <div className="setting-row">
                 <div>
+                  <div className="setting-row-title">悬浮窗透明度</div>
+                  <div className="setting-row-desc">独立调节桌面悬浮窗背景不透明度（不影响主窗口），实时同步生效</div>
+                </div>
+                <div className="glass-opacity-control">
+                  <span className="glass-opacity-edge">通透</span>
+                  <input
+                    type="range"
+                    className="glass-opacity-slider"
+                    min={MIN_FLOATING_OPACITY}
+                    max={MAX_FLOATING_OPACITY}
+                    step={1}
+                    aria-label="悬浮窗透明度"
+                    value={settings.floatingOpacity}
+                    style={{
+                      '--slider-pct': `${Math.round(((settings.floatingOpacity - MIN_FLOATING_OPACITY) / (MAX_FLOATING_OPACITY - MIN_FLOATING_OPACITY)) * 100)}%`,
+                    } as CSSProperties}
+                    onChange={(e) => void updateSettings({ floatingOpacity: Number(e.target.value) })}
+                  />
+                  <span className="glass-opacity-edge">实色</span>
+                  <span className="glass-opacity-val tabular">{settings.floatingOpacity}%</span>
+                  {settings.floatingOpacity !== DEFAULT_FLOATING_OPACITY && (
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      onClick={() => void updateSettings({ floatingOpacity: DEFAULT_FLOATING_OPACITY })}
+                    >
+                      重置
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">悬浮窗大小</div>
+                  <div className="setting-row-desc">按比例缩放悬浮窗胶囊、菜单与待办/日程卡片，文字与图标矢量清晰渲染</div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <div className="segmented compact">
+                    {([
+                      [85, '小'],
+                      [100, '标准'],
+                      [120, '大'],
+                    ] as const).map(([val, label]) => (
+                      <button
+                        key={val}
+                        className={settings.floatingScale === val ? 'active' : ''}
+                        onClick={() => void updateSettings({ floatingScale: val })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="glass-opacity-control">
+                    <input
+                      type="range"
+                      className="glass-opacity-slider"
+                      style={{
+                        width: 112,
+                        '--slider-pct': `${Math.round(((settings.floatingScale - MIN_FLOATING_SCALE) / (MAX_FLOATING_SCALE - MIN_FLOATING_SCALE)) * 100)}%`,
+                      } as CSSProperties}
+                      min={MIN_FLOATING_SCALE}
+                      max={MAX_FLOATING_SCALE}
+                      step={5}
+                      aria-label="悬浮窗大小缩放"
+                      value={settings.floatingScale}
+                      onChange={(e) => void updateSettings({ floatingScale: Number(e.target.value) })}
+                    />
+                    <span className="glass-opacity-val tabular">{settings.floatingScale}%</span>
+                    {settings.floatingScale !== DEFAULT_FLOATING_SCALE && (
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        onClick={() => void updateSettings({ floatingScale: DEFAULT_FLOATING_SCALE })}
+                      >
+                        重置
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">锁定悬浮窗（鼠标穿透）</div>
+                  <div className="setting-row-desc">开启后悬浮窗完全穿透鼠标点击与滚轮，不影响操作下方其他应用；按 Ctrl+Shift+L、右键托盘图标或在专注页顶部可随时解锁</div>
+                </div>
+                <button
+                  className={`switch ${settings.floatingLocked ? 'on' : ''}`}
+                  aria-label="切换锁定悬浮窗（鼠标穿透）"
+                  onClick={() => void updateSettings({ floatingLocked: !settings.floatingLocked })}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
                   <div className="setting-row-title">自动收起（悬停展开）</div>
                   <div className="setting-row-desc">平时自动收起为 44px 极简圆徽，鼠标悬停时自动展开完整胶囊并支持直接拖动</div>
                 </div>
@@ -411,6 +535,34 @@ export default function SettingsPage() {
                   className={`switch ${settings.floatingAutoHide ? 'on' : ''}`}
                   aria-label="切换自动收起（悬停展开）"
                   onClick={() => void updateSettings({ floatingAutoHide: !settings.floatingAutoHide })}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">悬浮窗显示待办清单</div>
+                  <div className="setting-row-desc">在桌面悬浮窗下方常驻显示未完成 TODO，支持一键勾选完成、并行加入与快速开启专注</div>
+                </div>
+                <button
+                  className={`switch ${settings.floatingShowTodos ? 'on' : ''}`}
+                  aria-label="切换悬浮窗显示待办清单"
+                  onClick={() => void updateSettings({ floatingShowTodos: !settings.floatingShowTodos })}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-row-title">悬浮窗显示今日日程</div>
+                  <div className="setting-row-desc">在桌面悬浮窗下方可选展示今日时间线日程，支持一键按计划时长专注或休息</div>
+                </div>
+                <button
+                  className={`switch ${settings.floatingShowSchedule ? 'on' : ''}`}
+                  aria-label="切换悬浮窗显示今日日程"
+                  onClick={() => void updateSettings({ floatingShowSchedule: !settings.floatingShowSchedule })}
                 >
                   <span className="switch-knob" />
                 </button>
@@ -531,8 +683,25 @@ export default function SettingsPage() {
                   </div>
                   <div className="setting-row">
                     <div>
+                      <div className="setting-row-title">持续专注循环模式</div>
+                      <div className="setting-row-desc">开启后形成「专注 → 休息 → 专注」持续循环：专注结束前 1 分钟自动询问是否延时，每次进入休息或下一轮专注均需手动确认</div>
+                    </div>
+                    <button
+                      className={`switch ${settings.continuousMode ? 'on' : ''}`}
+                      aria-label="切换持续专注循环模式"
+                      onClick={() => void updateSettings({ continuousMode: !settings.continuousMode })}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+                  <div className="setting-row">
+                    <div>
                       <div className="setting-row-title">专注结束后自动进入休息</div>
-                      <div className="setting-row-desc">番茄钟正常到点后自动开始短休或长休倒计时</div>
+                      <div className="setting-row-desc">
+                        {settings.continuousMode
+                          ? '当前已开启「持续专注循环模式」，进入休息将改为手动确认'
+                          : '番茄钟正常到点后自动开始短休或长休倒计时'}
+                      </div>
                     </div>
                     <button
                       className={`switch ${settings.autoStartBreak ? 'on' : ''}`}
@@ -555,12 +724,12 @@ export default function SettingsPage() {
                   </div>
                   <div className="setting-row">
                     <div>
-                      <div className="setting-row-title">开始专注时自动联动音乐播放</div>
-                      <div className="setting-row-desc">若当前系统播放器处于暂停状态，开始专注时自动继续播放；结束时仅暂停由专注自动恢复的播放</div>
+                      <div className="setting-row-title">开始专注时自动暂停媒体</div>
+                      <div className="setting-row-desc">开始专注时自动暂停正在播放的系统音乐或视频，结束专注后保持暂停（不自动恢复）</div>
                     </div>
                     <button
-                      className={`switch ${settings.autoPlayAmbientOnFocus ? 'on' : ''}`}
-                      onClick={() => void updateSettings({ autoPlayAmbientOnFocus: !settings.autoPlayAmbientOnFocus })}
+                      className={`switch ${settings.autoPauseMediaOnFocus ? 'on' : ''}`}
+                      onClick={() => void updateSettings({ autoPauseMediaOnFocus: !settings.autoPauseMediaOnFocus })}
                     >
                       <span className="switch-knob" />
                     </button>
@@ -856,6 +1025,7 @@ export default function SettingsPage() {
                 ['打开设置', ['Ctrl', ',']],
                 ['开始 / 暂停 / 继续专注（专注页）', ['Space']],
                 ['打开 / 关闭独立玻璃悬浮窗', ['Ctrl', 'Shift', 'M']],
+                ['全局锁定 / 解锁悬浮窗（鼠标穿透）', ['Ctrl', 'Shift', 'L']],
                 ['全局开始 / 结束专注', ['Ctrl', 'Shift', 'F']],
                 ['全局显示 / 隐藏窗口', ['Ctrl', 'Shift', 'D']],
                 ['打开快捷键速查', ['?']],
@@ -1033,17 +1203,49 @@ export default function SettingsPage() {
                     <div style={{ fontSize: 12.5, color: 'var(--text-faint)' }}>版本 v{version} · 本地优先桌面时间工作站</div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  onClick={() => useUIStore.getState().openWhatsNew(version, null)}
-                >
-                  查看更新日志
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => openExternalUrl(GITHUB_REPO_URL)}
+                  >
+                    <ExternalLink size={14} />GitHub 仓库
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => useUIStore.getState().openWhatsNew(version, null)}
+                  >
+                    查看更新日志
+                  </button>
+                </div>
               </div>
               <div style={{ fontSize: 13.5, color: 'var(--text-sub)', lineHeight: 1.8 }}>
                 <div>专注、排程、任务、复盘一体闭环。</div>
                 <div>技术栈：{isTauri ? 'Tauri 2 (Rust + WebView2) · React 18 · TypeScript · Zustand · Dexie · Recharts' : 'Electron · React 18 · TypeScript · Zustand · Dexie · Recharts · Web Audio API'}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span>GitHub 仓库：</span>
+                  <a
+                    href={GITHUB_REPO_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      e.preventDefault()
+                      openExternalUrl(GITHUB_REPO_URL)
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      color: 'var(--accent)',
+                      textDecoration: 'none',
+                      fontWeight: 500,
+                    }}
+                  >
+                    {GITHUB_REPO_URL}
+                    <ExternalLink size={12} />
+                  </a>
+                </div>
                 <div style={{ color: 'var(--text-faint)', marginTop: 6 }}>
                   隐私声明：所有数据仅存储在本机，零云端上传、零外部追踪脚本、零第三方 API 依赖。
                 </div>

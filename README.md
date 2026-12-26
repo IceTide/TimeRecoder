@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/IceTide/TimeRecoder/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v1.0.4-3F6FA2?style=flat-square" alt="Release v1.0.4" />
+    <img src="https://img.shields.io/badge/Release-v1.0.5-3F6FA2?style=flat-square" alt="Release v1.0.5" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-475569?style=flat-square&logo=windows11&logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Tauri-2-2B313C?style=flat-square&logo=tauri&logoColor=24C8DB" alt="Tauri 2" />
@@ -44,7 +44,8 @@
 
 | 版本类型 | 文件名 | 说明 |
 | :--- | :--- | :--- |
-| **安装版（推荐）** | `TimeRecoder_1.0.4_x64-setup.exe` | 基于 Tauri 2 (Rust + WebView2) 构建，约 3 MB，低内存后台常驻 |
+| **安装版（推荐）** | `TimeRecoder_1.0.5_x64-setup.exe` | 基于 Tauri 2 (Rust + WebView2) 构建，约 3 MB，低内存后台常驻 |
+| **便携单文件版** | `TimeRecoder_1.0.5_x64-portable.exe` | 免安装单文件可执行程序，下载即用 |
 
 > [!TIP]
 > 应用启用了单实例锁。覆盖升级或打开新版前，请先在 **Windows 右下角系统托盘** 中右键退出正在运行的旧版本实例。从 **v1.0.3（Electron 版）** 升级后首次启动将自动执行「先备份 → 复制校验 → 清理多余备份与旧版缓存」，并弹出版本更新说明。当前安装包暂未配置代码签名证书，如出现 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
@@ -197,10 +198,10 @@ TimeRecoder/
 
 ### 自动发布 GitHub Release
 
-仓库已配置 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，推送形如 `v1.0.4` 的版本标签即可在 GitHub Actions（`windows-latest`）自动完成前端校验、Rust 测试与 Tauri 2 NSIS 打包并发布到 Releases：
+仓库已配置 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，推送形如 `v1.0.5` 的版本标签即可在 GitHub Actions（`windows-latest`）自动完成前端校验、Rust 测试与 Tauri 2 NSIS 打包并发布到 Releases：
 
 ```bash
-git tag -a v1.0.4 -m "Release v1.0.4"
+git tag -a v1.0.5 -m "Release v1.0.5"
 git push origin master --tags
 ```
 

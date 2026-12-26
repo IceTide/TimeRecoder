@@ -2,6 +2,7 @@ import { addDays, endOfDay, endOfWeek, startOfDay, startOfWeek } from 'date-fns'
 import type { FocusSession, Project, Task, TimeCategory, TimeEntry } from '../types'
 import { CATEGORY_LABEL, CATEGORY_LIST, fmtDate, fmtDuration, fmtCurrency } from './time'
 import { formatFocusAppSummary } from './focusApps'
+import { formatParallelTasksJoined, getLinkedTaskIds } from './focusTasks'
 
 export type RangeKey = 'today' | 'week' | 'month' | 'lastMonth' | 'last30' | 'custom' | 'all'
 
@@ -225,25 +226,51 @@ export function aggregateByTask(
   for (const e of entries) {
     const sec = Number.isFinite(e.durationSec) ? Math.max(0, e.durationSec) : 0
     if (sec <= 0) continue
-    const task = e.taskId !== undefined ? taskMap.get(e.taskId) : undefined
-    const title = task?.title || e.note?.trim() || CATEGORY_LABEL[e.category]
-    const projName = (e.projectId !== undefined ? projMap.get(e.projectId)?.name : undefined)
-      ?? (task?.projectId !== undefined ? projMap.get(task.projectId)?.name : undefined)
-    const cur = buckets.get(title) ?? { taskId: task?.id, sec: 0, category: e.category, projectName: projName }
+    const linkedIds = getLinkedTaskIds(e)
+    const linkedTasks = linkedIds
+      .map((tid) => taskMap.get(tid))
+      .filter((t): t is Task => Boolean(t))
+
+    if (linkedTasks.length > 0) {
+      for (const task of linkedTasks) {
+        const key = `task:${task.id ?? task.title}`
+        const projName = (task.projectId !== undefined ? projMap.get(task.projectId)?.name : undefined)
+          ?? (e.projectId !== undefined ? projMap.get(e.projectId)?.name : undefined)
+        const cur = buckets.get(key) ?? {
+          taskId: task.id,
+          sec: 0,
+          category: e.category,
+          projectName: projName,
+        }
+        cur.sec += sec
+        buckets.set(key, cur)
+      }
+      continue
+    }
+
+    const title = e.note?.trim() || CATEGORY_LABEL[e.category]
+    const projName = e.projectId !== undefined ? projMap.get(e.projectId)?.name : undefined
+    const key = `label:${title}`
+    const cur = buckets.get(key) ?? { taskId: undefined, sec: 0, category: e.category, projectName: projName }
     cur.sec += sec
-    buckets.set(title, cur)
+    buckets.set(key, cur)
   }
 
   return Array.from(buckets.entries())
-    .map(([title, v]) => ({
-      taskId: v.taskId,
-      title,
-      sec: v.sec,
-      min: Math.round(v.sec / 60),
-      pct: safePct(v.sec, total),
-      category: v.category,
-      projectName: v.projectName,
-    }))
+    .map(([key, v]) => {
+      const title = v.taskId !== undefined
+        ? (taskMap.get(v.taskId)?.title ?? key.replace(/^task:/, ''))
+        : key.replace(/^label:/, '')
+      return {
+        taskId: v.taskId,
+        title,
+        sec: v.sec,
+        min: Math.round(v.sec / 60),
+        pct: safePct(v.sec, total),
+        category: v.category,
+        projectName: v.projectName,
+      }
+    })
     .sort((a, b) => b.sec - a.sec)
 }
 
@@ -544,7 +571,6 @@ function escapeCsvCell(value: string | number): string {
 
 export function entriesToCsv(entries: TimeEntry[], projects: Project[], tasks: Task[]): string {
   const projMap = new Map(projects.filter((p) => p.id !== undefined).map((p) => [p.id!, p.name]))
-  const taskMap = new Map(tasks.filter((t) => t.id !== undefined).map((t) => [t.id!, t.title]))
   const header = ['开始时间', '结束时间', '时长(分钟)', '类别', '项目', '任务', '来源', '应用明细', '备注']
   const rows = entries
     .slice()
@@ -555,7 +581,7 @@ export function entriesToCsv(entries: TimeEntry[], projects: Project[], tasks: T
       (Math.max(0, e.durationSec) / 60).toFixed(1),
       CATEGORY_LABEL[e.category],
       e.projectId !== undefined ? (projMap.get(e.projectId) ?? '') : '',
-      e.taskId !== undefined ? (taskMap.get(e.taskId) ?? '') : '',
+      formatParallelTasksJoined(tasks, getLinkedTaskIds(e)),
       e.source === 'focus' ? '专注' : e.source === 'manual' ? '手动' : '自动',
       e.appBreakdown?.length ? formatFocusAppSummary(e.appBreakdown, 8) : (e.sourceApp ?? ''),
       e.note ?? '',

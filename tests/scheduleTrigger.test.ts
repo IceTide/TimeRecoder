@@ -6,6 +6,7 @@ import {
   eventTriggerKey,
   findDueScheduleEvent,
   formatScheduleQuickDuration,
+  isScheduleEventAlreadyActive,
   shouldAutoStartSchedule,
 } from '../src/domain/scheduleTrigger'
 import type { CalendarEvent } from '../src/types'
@@ -108,4 +109,16 @@ test('calcCenteredSlotStartMin centers default slot vertically on cursor and cla
   assert.equal(calcCenteredSlotStartMin(100, 0, 60, 15), 0)
   assert.equal(calcCenteredSlotStartMin(NaN, pxPerMin, 60, 15), 0)
   assert.equal(calcCenteredSlotStartMin(100, -1, 60, 15), 0)
+})
+
+test('isScheduleEventAlreadyActive suppresses redundant prompts for active focus tasks, titles, and breaks', () => {
+  const focus = { taskId: 7, taskIds: [7, 8], customLabel: 'TR调整外观' }
+  const tasks = [{ id: 7, title: '主任务' }, { id: 8, title: '并行任务' }]
+
+  assert.equal(isScheduleEventAlreadyActive(mkEvent({ taskId: 8, title: '任意' }), focus, false, tasks), true)
+  assert.equal(isScheduleEventAlreadyActive(mkEvent({ taskId: undefined, title: 'TR调整外观' }), focus, false, tasks), true)
+  assert.equal(isScheduleEventAlreadyActive(mkEvent({ taskId: undefined, title: '并行任务' }), focus, false, tasks), true)
+  assert.equal(isScheduleEventAlreadyActive(mkEvent({ taskId: 99, title: '另一件事' }), focus, false, tasks), false)
+  assert.equal(isScheduleEventAlreadyActive(mkEvent({ type: 'break', title: '午休' }), null, true, tasks), true)
+  assert.equal(isScheduleEventAlreadyActive(mkEvent({ type: 'break', title: '午休' }), focus, false, tasks), false)
 })

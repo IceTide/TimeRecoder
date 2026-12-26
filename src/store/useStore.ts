@@ -13,11 +13,21 @@ import {
 import { DEFAULT_WRITE_TIME, isValidWriteTime } from '../domain/obsidianLog'
 import { newSubtaskId, nextOccurrence } from '../domain/taskInput'
 import {
+  getLinkedTaskIds, normalizeTaskIds, removeTaskIdFromRecord,
+  resolveFocusProjectId, resolveLinkedTasks, toggleTaskIdInList,
+} from '../domain/focusTasks'
+import {
+  buildBreakCompletedPrompt, evaluateEndingSoonPrompt, type CycleContext,
+} from '../domain/continuousLoop'
+import {
   ACCENT_STORAGE_KEY, AUTO_STORAGE_KEY, FOCUS_STORAGE_KEY, GLASS_OPACITY_STORAGE_KEY,
   LAST_SEEN_VERSION_KEY, THEME_STORAGE_KEY,
 } from '../domain/storageKeys'
 import { APP_FALLBACK_VERSION, shouldShowWhatsNew } from '../domain/changelog'
-import { applyGlassOpacityToDom, clampGlassOpacity, DEFAULT_GLASS_OPACITY } from '../domain/glass'
+import {
+  applyGlassOpacityToDom, clampFloatingOpacity, clampFloatingScale, clampGlassOpacity,
+  DEFAULT_FLOATING_OPACITY, DEFAULT_FLOATING_SCALE, DEFAULT_GLASS_OPACITY,
+} from '../domain/glass'
 import { playCompletionChime } from '../domain/chime'
 import { buildDemoDataset } from '../domain/demoData'
 import { showToast } from './useToastStore'
@@ -25,11 +35,13 @@ import { useUIStore } from './useUIStore'
 import type {
   AccentPreset,
   AppSettings,
+  BreakCompletedPrompt,
   CalendarEvent,
   ClassifyRule,
   EngineCommit,
   EngineContextPayload,
   EngineSnapshot,
+  FloatingEndingSoonPrompt,
   FloatingWidgetStyle,
   FocusAppUsage,
   FocusMode,
@@ -66,6 +78,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   glassOpacity: DEFAULT_GLASS_OPACITY,
   floatingWidgetStyle: 'timer',
   floatingAutoHide: false,
+  floatingLocked: false,
+  floatingShowTodos: false,
+  floatingShowSchedule: false,
+  floatingOpacity: DEFAULT_FLOATING_OPACITY,
+  floatingScale: DEFAULT_FLOATING_SCALE,
   focusPresets: [25, 50, 90],
   shortBreakMin: 5,
   longBreakMin: 15,
@@ -75,7 +92,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCompleteTaskOnFocus: false,
   playCompletionSound: true,
   autoStartBreak: false,
-  autoPlayAmbientOnFocus: false,
+  continuousMode: false,
+  autoPauseMediaOnFocus: false,
   autoShowFloatingOnFocus: true,
   scheduleReminderEnabled: true,
   autoStartScheduleFocus: false,
@@ -100,6 +118,7 @@ interface PersistedFocus {
   sessionId: number
   mode: FocusMode
   taskId?: number
+  taskIds?: number[]
   projectId?: number
   customLabel?: string
   plannedMin: number
@@ -127,7 +146,9 @@ export interface BreakState {
 export interface CompletedBanner {
   sessionId: number
   taskId?: number
+  taskIds?: number[]
   taskTitle?: string
+  taskTitles?: string[]
   durationSec: number
   mode: FocusMode
   status: 'completed' | 'aborted'
@@ -147,6 +168,7 @@ export interface StartFocusOptions {
   mode?: FocusMode
   plannedMin?: number
   taskId?: number
+  taskIds?: number[]
   projectId?: number
   customLabel?: string
   replaceActive?: boolean
@@ -181,10 +203,12 @@ function loadPersistedFocus(): PersistedFocus | null {
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<PersistedFocus>
     if (!parsed || !parsed.sessionId || !parsed.startAt) return null
+    const taskIds = normalizeTaskIds(parsed.taskIds, parsed.taskId)
     return {
       sessionId: parsed.sessionId,
       mode: parsed.mode === 'stopwatch' ? 'stopwatch' : 'countdown',
-      taskId: parsed.taskId,
+      taskId: taskIds[0],
+      taskIds: taskIds.length > 0 ? taskIds : undefined,
       projectId: parsed.projectId,
       customLabel: typeof parsed.customLabel === 'string' && parsed.customLabel.trim() ? parsed.customLabel.trim().slice(0, 60) : undefined,
       plannedMin: Number.isFinite(parsed.plannedMin) && (parsed.plannedMin ?? 0) > 0 ? parsed.plannedMin! : 25,
@@ -300,6 +324,11 @@ function parseSettings(rows: { key: string; value: unknown }[]): AppSettings {
     glassOpacity: clampGlassOpacity(get('glassOpacity', DEFAULT_GLASS_OPACITY)),
     floatingWidgetStyle,
     floatingAutoHide: get<boolean>('floatingAutoHide', false) === true,
+    floatingLocked: get<boolean>('floatingLocked', false) === true,
+    floatingShowTodos: get<boolean>('floatingShowTodos', false) === true,
+    floatingShowSchedule: get<boolean>('floatingShowSchedule', false) === true,
+    floatingOpacity: clampFloatingOpacity(get('floatingOpacity', DEFAULT_FLOATING_OPACITY)),
+    floatingScale: clampFloatingScale(get('floatingScale', DEFAULT_FLOATING_SCALE)),
     focusPresets: focusPresets.length ? focusPresets : [25, 50, 90],
     shortBreakMin: clampNum(get('shortBreakMin', DEFAULT_SETTINGS.shortBreakMin), 1, 60, 5),
     longBreakMin: clampNum(get('longBreakMin', DEFAULT_SETTINGS.longBreakMin), 5, 90, 15),
@@ -309,7 +338,8 @@ function parseSettings(rows: { key: string; value: unknown }[]): AppSettings {
     autoCompleteTaskOnFocus: get<boolean>('autoCompleteTaskOnFocus', DEFAULT_SETTINGS.autoCompleteTaskOnFocus) === true,
     playCompletionSound: get<boolean>('playCompletionSound', DEFAULT_SETTINGS.playCompletionSound) !== false,
     autoStartBreak: get<boolean>('autoStartBreak', DEFAULT_SETTINGS.autoStartBreak) === true,
-    autoPlayAmbientOnFocus: get<boolean>('autoPlayAmbientOnFocus', DEFAULT_SETTINGS.autoPlayAmbientOnFocus) === true,
+    continuousMode: get<boolean>('continuousMode', DEFAULT_SETTINGS.continuousMode) === true,
+    autoPauseMediaOnFocus: get<boolean>('autoPauseMediaOnFocus', DEFAULT_SETTINGS.autoPauseMediaOnFocus) === true,
     autoShowFloatingOnFocus: get<boolean>('autoShowFloatingOnFocus', DEFAULT_SETTINGS.autoShowFloatingOnFocus) !== false,
     scheduleReminderEnabled: get<boolean>('scheduleReminderEnabled', DEFAULT_SETTINGS.scheduleReminderEnabled) !== false,
     autoStartScheduleFocus: get<boolean>('autoStartScheduleFocus', DEFAULT_SETTINGS.autoStartScheduleFocus) === true,
@@ -338,6 +368,10 @@ interface State {
   focus: FocusState | null
   breakTimer: BreakState | null
   completedBanner: CompletedBanner | null
+  endingSoonPrompt: FloatingEndingSoonPrompt | null
+  breakCompletedPrompt: BreakCompletedPrompt | null
+  endingSoonDismissedKey: string | null
+  cycleContext: CycleContext | null
   loaded: boolean
 
   autoCurrent: AutoSegment | null
@@ -375,15 +409,22 @@ interface State {
   resumeFocus: () => void
   extendFocus: (extraMin: number) => void
   setFocusNote: (note: string) => void
+  setFocusTasks: (taskIds: number[]) => void
+  toggleFocusTask: (taskId: number) => void
   incrementFocusDistraction: () => void
   finishFocus: (status: 'completed' | 'aborted') => Promise<number | undefined>
   cancelFocus: () => Promise<void>
   tickFocus: () => void
 
   startBreak: (kind: 'short' | 'long', plannedMin?: number) => void
+  extendBreak: (extraMin: number) => void
   tickBreak: () => void
   skipBreak: () => void
+  completeBreak: () => void
   dismissCompletedBanner: () => void
+  dismissEndingSoon: (promptKey?: string) => void
+  dismissBreakCompleted: () => void
+  confirmNextFocus: () => Promise<void>
 
   pollAuto: () => Promise<void>
   flushAuto: () => Promise<void>
@@ -424,6 +465,11 @@ export function buildEngineContextPayload(
       glassOpacity: s.glassOpacity,
       floatingWidgetStyle: s.floatingWidgetStyle,
       floatingAutoHide: s.floatingAutoHide,
+      floatingLocked: s.floatingLocked,
+      floatingShowTodos: s.floatingShowTodos,
+      floatingShowSchedule: s.floatingShowSchedule,
+      floatingOpacity: s.floatingOpacity,
+      floatingScale: s.floatingScale,
       focusPresets: s.focusPresets,
       shortBreakMin: s.shortBreakMin,
       longBreakMin: s.longBreakMin,
@@ -433,7 +479,8 @@ export function buildEngineContextPayload(
       autoCompleteTaskOnFocus: s.autoCompleteTaskOnFocus,
       playCompletionSound: s.playCompletionSound,
       autoStartBreak: s.autoStartBreak,
-      autoPlayAmbientOnFocus: s.autoPlayAmbientOnFocus,
+      continuousMode: s.continuousMode,
+      autoPauseMediaOnFocus: s.autoPauseMediaOnFocus,
       autoShowFloatingOnFocus: s.autoShowFloatingOnFocus,
       scheduleReminderEnabled: s.scheduleReminderEnabled,
       autoStartScheduleFocus: s.autoStartScheduleFocus,
@@ -448,7 +495,16 @@ export function buildEngineContextPayload(
     },
     tasks: state.tasks
       .filter((t): t is Task & { id: number } => typeof t.id === 'number')
-      .map((t) => ({ id: t.id, title: t.title, projectId: t.projectId, status: t.status })),
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        projectId: t.projectId,
+        status: t.status,
+        priority: t.priority,
+        estimatedMin: t.estimatedMin,
+        dueDate: t.dueDate,
+        createdAt: t.createdAt,
+      })),
     projects: state.projects
       .filter((p): p is Project & { id: number } => typeof p.id === 'number')
       .map((p) => ({ id: p.id, name: p.name, color: p.color })),
@@ -479,6 +535,10 @@ export const useStore = create<State>((set, get) => ({
   focus: null,
   breakTimer: null,
   completedBanner: null,
+  endingSoonPrompt: null,
+  breakCompletedPrompt: null,
+  endingSoonDismissedKey: null,
+  cycleContext: null,
   loaded: false,
   autoCurrent: null,
   autoIdle: false,
@@ -555,6 +615,10 @@ export const useStore = create<State>((set, get) => ({
         await api.syncEngineContext?.(buildEngineContextPayload(get()))
         if (snap.pendingAction === 'goto-settings') {
           useUIStore.getState().navigate({ type: 'settings' })
+        } else if (snap.pendingAction === 'goto-todo') {
+          useUIStore.getState().navigate({ type: 'todo' })
+        } else if (snap.pendingAction === 'goto-schedule') {
+          useUIStore.getState().navigate({ type: 'schedule' })
         }
       } catch {
         // ignore transient IPC error during load
@@ -604,7 +668,10 @@ export const useStore = create<State>((set, get) => ({
       next.focusPresets = cleaned.length ? cleaned : prev.focusPresets
     }
 
-    set({ settings: next })
+    set({
+      settings: next,
+      ...(patch.continuousMode === false ? { endingSoonPrompt: null, breakCompletedPrompt: null } : {}),
+    })
 
     if (patch.theme !== undefined || patch.accent !== undefined || patch.glassIntensity !== undefined || patch.glassOpacity !== undefined) {
       applyThemeToDom(next.theme, next.accent, next.glassIntensity, next.glassOpacity)
@@ -706,10 +773,15 @@ export const useStore = create<State>((set, get) => ({
   deleteTask: async (id) => {
     const snapshot = get().tasks.find((t) => t.id === id)
     await repo.deleteTask(id)
+    const activeFocus = get().focus
+    if (activeFocus && getLinkedTaskIds(activeFocus).includes(id)) {
+      const nextIds = getLinkedTaskIds(activeFocus).filter((tid) => tid !== id)
+      get().setFocusTasks(nextIds)
+    }
     set((s) => ({
       tasks: s.tasks.filter((t) => t.id !== id),
-      entries: s.entries.map((e) => (e.taskId === id ? { ...e, taskId: undefined } : e)),
-      sessions: s.sessions.map((ss) => (ss.taskId === id ? { ...ss, taskId: undefined } : ss)),
+      entries: s.entries.map((e) => removeTaskIdFromRecord(e, id)),
+      sessions: s.sessions.map((ss) => removeTaskIdFromRecord(ss, id)),
       events: s.events.map((ev) => (ev.taskId === id ? { ...ev, taskId: undefined } : ev)),
     }))
     return snapshot
@@ -786,10 +858,16 @@ export const useStore = create<State>((set, get) => ({
   // ---------- 专注 & 休息状态机 ----------
   startFocus: async (opts, legacyTaskId) => {
     if (starting) return
-    const normalized: StartFocusOptions =
+    const normalizedRaw: StartFocusOptions =
       typeof opts === 'number'
         ? { mode: 'countdown', plannedMin: opts, taskId: legacyTaskId }
         : opts ?? {}
+    const normalizedIds = normalizeTaskIds(normalizedRaw.taskIds, normalizedRaw.taskId)
+    const normalized: StartFocusOptions = {
+      ...normalizedRaw,
+      taskId: normalizedIds[0],
+      taskIds: normalizedIds.length > 0 ? normalizedIds : undefined,
+    }
 
     if (get().focus && !normalized.replaceActive) return
 
@@ -817,9 +895,9 @@ export const useStore = create<State>((set, get) => ({
       const plannedMin = mode === 'stopwatch'
         ? Math.max(1, normalized.plannedMin ?? 60)
         : Math.max(1, Math.min(1440, Math.round(normalized.plannedMin ?? defaultMin)))
-      const taskId = normalized.taskId
-      const task = taskId !== undefined ? get().tasks.find((t) => t.id === taskId) : undefined
-      const projectId = normalized.projectId ?? task?.projectId
+      const taskIds = normalizeTaskIds(normalized.taskIds, normalized.taskId)
+      const taskId = taskIds[0]
+      const projectId = resolveFocusProjectId(get().tasks, taskIds, normalized.projectId)
       const customLabel = typeof normalized.customLabel === 'string' && normalized.customLabel.trim()
         ? normalized.customLabel.trim().slice(0, 60)
         : undefined
@@ -828,6 +906,7 @@ export const useStore = create<State>((set, get) => ({
       const now = Date.now()
       const newSession: FocusSession = {
         taskId,
+        taskIds: taskIds.length > 0 ? taskIds : undefined,
         plannedMin,
         startAt: now,
         pauseCount: 0,
@@ -840,6 +919,7 @@ export const useStore = create<State>((set, get) => ({
         sessionId: id,
         mode,
         taskId,
+        taskIds: taskIds.length > 0 ? taskIds : undefined,
         projectId,
         customLabel,
         plannedMin,
@@ -857,6 +937,12 @@ export const useStore = create<State>((set, get) => ({
         focus: { ...pf, elapsedSec: 0 },
         breakTimer: null,
         completedBanner: null,
+        breakCompletedPrompt: null,
+        endingSoonPrompt: null,
+        endingSoonDismissedKey: null,
+        cycleContext: mode === 'countdown'
+          ? { plannedMin, taskIds, projectId, customLabel }
+          : s.cycleContext,
         sessions: [...s.sessions, { ...newSession, id }],
       }))
     } finally {
@@ -927,6 +1013,53 @@ export const useStore = create<State>((set, get) => ({
     set({ focus: { ...f, sessionNote: next.sessionNote } })
   },
 
+  setFocusTasks: (rawTaskIds) => {
+    const nextIds = normalizeTaskIds(rawTaskIds)
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineSetFocusTasks) {
+      const f = get().focus
+      if (f) {
+        const derivedProj = resolveFocusProjectId(get().tasks, nextIds)
+        set({
+          focus: {
+            ...f,
+            taskId: nextIds[0],
+            taskIds: nextIds.length > 0 ? nextIds : undefined,
+            projectId: derivedProj ?? (nextIds.length === 0 ? undefined : f.projectId),
+          },
+        })
+      }
+      void api.engineSetFocusTasks(nextIds).then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
+    const f = get().focus
+    if (!f) return
+    const derivedProj = resolveFocusProjectId(get().tasks, nextIds)
+    const next: PersistedFocus = {
+      ...f,
+      taskId: nextIds[0],
+      taskIds: nextIds.length > 0 ? nextIds : undefined,
+      projectId: derivedProj ?? (nextIds.length === 0 ? undefined : f.projectId),
+    }
+    savePersistedFocus(next)
+    set((s) => ({
+      focus: toFocusState(next),
+      sessions: s.sessions.map((ss) =>
+        ss.id === f.sessionId
+          ? { ...ss, taskId: next.taskId, taskIds: next.taskIds }
+          : ss,
+      ),
+    }))
+    void repo.updateSession(f.sessionId, { taskId: next.taskId, taskIds: next.taskIds })
+  },
+
+  toggleFocusTask: (taskId) => {
+    const f = get().focus
+    if (!f) return
+    const nextIds = toggleTaskIdInList(getLinkedTaskIds(f), taskId)
+    get().setFocusTasks(nextIds)
+  },
+
   incrementFocusDistraction: () => {
     const f = get().focus
     if (!f) return
@@ -971,8 +1104,10 @@ export const useStore = create<State>((set, get) => ({
         ? Math.max(f.startAt + Math.round(bookedSec * 1000), wallEndAt - Math.round(overtimeSec * 1000))
         : wallEndAt
 
-      const task = f.taskId !== undefined ? get().tasks.find((t) => t.id === f.taskId) : undefined
-      const projectId = f.projectId ?? task?.projectId
+      const linkedIds = getLinkedTaskIds(f)
+      const linkedTasks = resolveLinkedTasks(get().tasks, linkedIds)
+      const primaryTaskId = linkedIds[0]
+      const projectId = resolveFocusProjectId(get().tasks, linkedIds, f.projectId)
       const customNote = f.sessionNote.trim()
       const rawBreakdown = finalizeFocusAppBreakdown(
         f.appUsage,
@@ -986,6 +1121,8 @@ export const useStore = create<State>((set, get) => ({
       set({ focus: null })
 
       await repo.updateSession(f.sessionId, {
+        taskId: primaryTaskId,
+        taskIds: linkedIds.length > 0 ? linkedIds : undefined,
         endAt,
         status,
         pauseCount: f.pauseCount,
@@ -998,6 +1135,8 @@ export const useStore = create<State>((set, get) => ({
           ss.id === f.sessionId
             ? {
                 ...ss,
+                taskId: primaryTaskId,
+                taskIds: linkedIds.length > 0 ? linkedIds : undefined,
                 endAt,
                 status,
                 pauseCount: f.pauseCount,
@@ -1011,7 +1150,8 @@ export const useStore = create<State>((set, get) => ({
 
       if (bookedSec >= 1) {
         const entry: TimeEntry = {
-          taskId: f.taskId,
+          taskId: primaryTaskId,
+          taskIds: linkedIds.length > 0 ? linkedIds : undefined,
           projectId,
           category: 'focus',
           startAt: f.startAt,
@@ -1032,8 +1172,12 @@ export const useStore = create<State>((set, get) => ({
         set((s) => ({ entries: [...s.entries, { ...entry, id: entryId }] }))
       }
 
-      if (isCompleted && get().settings.autoCompleteTaskOnFocus && task?.id && task.status !== 'done') {
-        await get().completeTask(task.id)
+      if (isCompleted && get().settings.autoCompleteTaskOnFocus) {
+        for (const t of linkedTasks) {
+          if (t.id !== undefined && t.status !== 'done') {
+            await get().completeTask(t.id)
+          }
+        }
       }
 
       if (isCompleted && get().settings.playCompletionSound) {
@@ -1041,11 +1185,14 @@ export const useStore = create<State>((set, get) => ({
       }
 
       if (bookedSec >= 5) {
-        set({
+        const titles = linkedTasks.map((t) => t.title)
+        set((s) => ({
           completedBanner: {
             sessionId: f.sessionId,
-            taskId: task?.id,
-            taskTitle: task?.title,
+            taskId: primaryTaskId,
+            taskIds: linkedIds.length > 0 ? linkedIds : undefined,
+            taskTitle: titles[0],
+            taskTitles: titles.length > 0 ? titles : undefined,
             durationSec: Math.round(bookedSec),
             mode: f.mode,
             status,
@@ -1053,10 +1200,22 @@ export const useStore = create<State>((set, get) => ({
             distractionCount: f.distractionCount,
             appBreakdown,
           },
+          endingSoonPrompt: null,
+          endingSoonDismissedKey: null,
+          breakCompletedPrompt: null,
+          cycleContext: isCountdown
+            ? { plannedMin: f.plannedMin, taskIds: linkedIds, projectId, customLabel: f.customLabel }
+            : s.cycleContext,
+        }))
+      } else {
+        set({
+          endingSoonPrompt: null,
+          endingSoonDismissedKey: null,
+          breakCompletedPrompt: null,
         })
       }
 
-      if (isCompleted && get().settings.autoStartBreak) {
+      if (isCompleted && get().settings.autoStartBreak && !get().settings.continuousMode) {
         const todayStart = new Date()
         todayStart.setHours(0, 0, 0, 0)
         const completedToday = get().sessions.filter(
@@ -1090,10 +1249,27 @@ export const useStore = create<State>((set, get) => ({
   },
 
   tickFocus: () => {
-    const f = get().focus
+    const cur = get()
+    const f = cur.focus
     if (!f || f.segmentStartAt === null) return
     const elapsedSec = Math.max(0, f.accumulatedSec + (Date.now() - f.segmentStartAt) / 1000)
-    set({ focus: { ...f, elapsedSec } })
+    const focusTaskIds = getLinkedTaskIds(f)
+    const fallbackLabel = f.customLabel || (f.mode === 'stopwatch' ? '自由正计时' : '自由专注')
+    const firstTitle = focusTaskIds.length > 0
+      ? (cur.tasks.find((t) => t.id === focusTaskIds[0])?.title ?? fallbackLabel)
+      : fallbackLabel
+    const label = focusTaskIds.length > 1 ? `${firstTitle} 等 ${focusTaskIds.length} 项` : firstTitle
+    const endingSoonPrompt = evaluateEndingSoonPrompt({
+      continuousMode: cur.settings.continuousMode,
+      sessionId: f.sessionId,
+      mode: f.mode,
+      isPaused: false,
+      plannedMin: f.plannedMin,
+      elapsedSec,
+      label,
+      dismissedKey: cur.endingSoonDismissedKey,
+    })
+    set({ focus: { ...f, elapsedSec }, endingSoonPrompt })
   },
 
   startBreak: (kind, customPlannedMin) => {
@@ -1116,6 +1292,24 @@ export const useStore = create<State>((set, get) => ({
         elapsedSec: 0,
       },
       completedBanner: null,
+      breakCompletedPrompt: null,
+    })
+  },
+
+  extendBreak: (extraMin) => {
+    if (extraMin <= 0) return
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineExtendBreak) {
+      void api.engineExtendBreak(extraMin).then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
+    const b = get().breakTimer
+    if (!b) return
+    set({
+      breakTimer: {
+        ...b,
+        plannedMin: Math.min(180, b.plannedMin + Math.round(extraMin)),
+      },
     })
   },
 
@@ -1132,8 +1326,42 @@ export const useStore = create<State>((set, get) => ({
       void api.engineSkipBreak().then((snap) => get().applyEngineSnapshot(snap))
       return
     }
+    const cur = get()
+    const b = cur.breakTimer
+    if (b && cur.settings.continuousMode) {
+      const prompt = buildBreakCompletedPrompt({
+        breakKind: b.kind,
+        breakPlannedMin: b.plannedMin,
+        completedAt: Date.now(),
+        cycle: cur.cycleContext,
+        tasks: cur.tasks,
+        defaultFocusMin: cur.settings.focusPresets[0] || 25,
+      })
+      set({ breakTimer: null, breakCompletedPrompt: prompt })
+      return
+    }
     set({ breakTimer: null })
   },
+
+  completeBreak: () => {
+    const cur = get()
+    const b = cur.breakTimer
+    if (!b) return
+    if (cur.settings.continuousMode) {
+      const prompt = buildBreakCompletedPrompt({
+        breakKind: b.kind,
+        breakPlannedMin: b.plannedMin,
+        completedAt: Date.now(),
+        cycle: cur.cycleContext,
+        tasks: cur.tasks,
+        defaultFocusMin: cur.settings.focusPresets[0] || 25,
+      })
+      set({ breakTimer: null, breakCompletedPrompt: prompt })
+    } else {
+      set({ breakTimer: null })
+    }
+  },
+
   dismissCompletedBanner: () => {
     const api = window.electronAPI
     if (api?.isTauri && api.engineDismissBanner) {
@@ -1141,6 +1369,52 @@ export const useStore = create<State>((set, get) => ({
       return
     }
     set({ completedBanner: null })
+  },
+
+  dismissEndingSoon: (promptKey) => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineDismissEndingSoon) {
+      void api.engineDismissEndingSoon(promptKey).then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
+    const f = get().focus
+    const key = promptKey ?? (f ? `${f.sessionId}:${f.plannedMin}` : null)
+    set({ endingSoonDismissedKey: key, endingSoonPrompt: null })
+  },
+
+  dismissBreakCompleted: () => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineDismissBreakCompleted) {
+      void api.engineDismissBreakCompleted().then((snap) => get().applyEngineSnapshot(snap))
+      return
+    }
+    set({ breakCompletedPrompt: null, cycleContext: null })
+  },
+
+  confirmNextFocus: async () => {
+    const api = window.electronAPI
+    if (api?.isTauri && api.engineConfirmNextFocus) {
+      const snap = await api.engineConfirmNextFocus()
+      get().applyEngineSnapshot(snap)
+      return
+    }
+    const cur = get()
+    const p = cur.breakCompletedPrompt ?? buildBreakCompletedPrompt({
+      breakKind: 'short',
+      breakPlannedMin: cur.settings.shortBreakMin,
+      completedAt: Date.now(),
+      cycle: cur.cycleContext,
+      tasks: cur.tasks,
+      defaultFocusMin: cur.settings.focusPresets[0] || 25,
+    })
+    await cur.startFocus({
+      mode: 'countdown',
+      plannedMin: p.nextFocusMin,
+      taskId: p.nextTaskId,
+      taskIds: p.nextTaskIds,
+      projectId: p.nextProjectId,
+      customLabel: p.nextCustomLabel,
+    })
   },
 
   // ---------- 自动活动追踪（含空闲 AFK 检测） ----------
@@ -1458,6 +1732,8 @@ export const useStore = create<State>((set, get) => ({
       autoCurrent: snap.autoCurrent,
       autoIdle: snap.autoIdle,
       completedBanner: snap.completedBanner,
+      endingSoonPrompt: snap.endingSoonPrompt ?? null,
+      breakCompletedPrompt: snap.breakCompletedPrompt ?? null,
     })
     const ui = useUIStore.getState()
     const nextHit = snap.focusGuardLastHit ?? null
@@ -1490,8 +1766,9 @@ export const useStore = create<State>((set, get) => ({
             set((s) => ({ entries: [...s.entries, { ...commit.entry!, id: entryId }] }))
           }
 
-          if (commit.completeTaskId !== undefined) {
-            await get().completeTask(commit.completeTaskId)
+          const completeIds = normalizeTaskIds(commit.completeTaskIds, commit.completeTaskId)
+          for (const cid of completeIds) {
+            await get().completeTask(cid)
           }
           if (!silent && commit.playChime) {
             playCompletionChime('focus')
@@ -1500,6 +1777,9 @@ export const useStore = create<State>((set, get) => ({
         } else if (commit.kind === 'auto_entry') {
           const entryId = (await repo.addEntry(commit.entry)) as number
           set((s) => ({ entries: [...s.entries, { ...commit.entry, id: entryId }] }))
+        } else if (commit.kind === 'task_complete') {
+          await get().completeTask(commit.taskId)
+          changedTodayBase = true
         } else if (commit.kind === 'setting_patch') {
           const patch: Partial<AppSettings> = {}
           if (commit.floatingWidgetStyle !== undefined) {
@@ -1509,6 +1789,32 @@ export const useStore = create<State>((set, get) => ({
           if (commit.floatingAutoHide !== undefined) {
             patch.floatingAutoHide = commit.floatingAutoHide
             await repo.setSetting('floatingAutoHide', commit.floatingAutoHide)
+          }
+          if (commit.floatingLocked !== undefined) {
+            patch.floatingLocked = commit.floatingLocked
+            await repo.setSetting('floatingLocked', commit.floatingLocked)
+          }
+          if (commit.floatingShowTodos !== undefined) {
+            patch.floatingShowTodos = commit.floatingShowTodos
+            await repo.setSetting('floatingShowTodos', commit.floatingShowTodos)
+          }
+          if (commit.floatingShowSchedule !== undefined) {
+            patch.floatingShowSchedule = commit.floatingShowSchedule
+            await repo.setSetting('floatingShowSchedule', commit.floatingShowSchedule)
+          }
+          if (commit.floatingOpacity !== undefined) {
+            const clamped = clampFloatingOpacity(commit.floatingOpacity)
+            patch.floatingOpacity = clamped
+            await repo.setSetting('floatingOpacity', clamped)
+          }
+          if (commit.floatingScale !== undefined) {
+            const clamped = clampFloatingScale(commit.floatingScale)
+            patch.floatingScale = clamped
+            await repo.setSetting('floatingScale', clamped)
+          }
+          if (commit.continuousMode !== undefined) {
+            patch.continuousMode = commit.continuousMode
+            await repo.setSetting('continuousMode', commit.continuousMode)
           }
           if (Object.keys(patch).length > 0) {
             set((s) => ({ settings: { ...s.settings, ...patch } }))

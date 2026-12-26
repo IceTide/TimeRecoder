@@ -8,7 +8,7 @@ import { useStore } from '../store/useStore'
 import { showToast } from '../store/useToastStore'
 
 export default function MediaControlCard({ embedded = false }: { embedded?: boolean }) {
-  const autoPlay = useStore((s) => s.settings.autoPlayAmbientOnFocus)
+  const autoPause = useStore((s) => s.settings.autoPauseMediaOnFocus)
   const updateSettings = useStore((s) => s.updateSettings)
   const { media, control } = useMediaControl()
   const [nowMs, setNowMs] = useState(() => Date.now())
@@ -181,12 +181,12 @@ export default function MediaControlCard({ embedded = false }: { embedded?: bool
       )}
 
       <div className="sound-auto-row">
-        <span title="开始专注时自动恢复当前暂停的系统音乐；若由专注自动恢复，结束专注时自动暂停">专注时自动联动播放</span>
+        <span title="开始专注时自动暂停正在播放的系统音乐或视频，结束专注后保持暂停">专注时自动暂停媒体</span>
         <button
           type="button"
-          className={`switch ${autoPlay ? 'on' : ''}`}
-          aria-label="专注时自动联动播放系统媒体"
-          onClick={() => void updateSettings({ autoPlayAmbientOnFocus: !autoPlay })}
+          className={`switch ${autoPause ? 'on' : ''}`}
+          aria-label="开始专注时自动暂停系统媒体"
+          onClick={() => void updateSettings({ autoPauseMediaOnFocus: !autoPause })}
         >
           <span className="switch-knob" />
         </button>

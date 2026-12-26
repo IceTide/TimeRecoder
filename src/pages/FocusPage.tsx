@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import {
-  Activity, CalendarDays, CheckCircle2, Clock, Coffee, Layers, ListTodo, Pause,
-  PenLine, PictureInPicture2, Play, Plus, Search, ShieldAlert, Square, X,
+  Activity, CalendarDays, Check, CheckCircle2, Clock, Coffee, Layers, ListTodo, Pause,
+  PenLine, PictureInPicture2, Play, Plus, Repeat, Search, ShieldAlert, Square, Unlock, X,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
@@ -10,10 +10,15 @@ import { showToast } from '../store/useToastStore'
 import { useTodayStart } from '../hooks/useTodayStart'
 import { snoozeScheduleEvent } from '../hooks/useGlobalTimers'
 import GroupedSelect from '../components/GroupedSelect'
+import ParallelTaskStrip from '../components/ParallelTaskStrip'
 import MediaControlCard from '../components/MediaControlCard'
 import FocusDial from '../components/FocusDial'
 import { MiniRing, SplitDuration, StreakDots } from '../components/DataVisuals'
 import { buildTaskOptionGroups, FREE_FOCUS_VALUE } from '../domain/taskGroups'
+import {
+  formatParallelTasksJoined, formatParallelTasksLabel, getLinkedTaskIds,
+  resolveFocusProjectId, resolveLinkedTasks,
+} from '../domain/focusTasks'
 import { calcEventFocusMinutes } from '../domain/scheduleTrigger'
 import { formatFocusAppSummary } from '../domain/focusApps'
 import { computeFocusStreaks, recentActiveDays } from '../domain/streak'
@@ -52,6 +57,8 @@ export default function FocusPage() {
   const focus = useStore((s) => s.focus)
   const breakTimer = useStore((s) => s.breakTimer)
   const completedBanner = useStore((s) => s.completedBanner)
+  const endingSoonPrompt = useStore((s) => s.endingSoonPrompt)
+  const breakCompletedPrompt = useStore((s) => s.breakCompletedPrompt)
   const settings = useStore((s) => s.settings)
 
   const startFocus = useStore((s) => s.startFocus)
@@ -59,11 +66,18 @@ export default function FocusPage() {
   const resumeFocus = useStore((s) => s.resumeFocus)
   const extendFocus = useStore((s) => s.extendFocus)
   const setFocusNote = useStore((s) => s.setFocusNote)
+  const setFocusTasks = useStore((s) => s.setFocusTasks)
+  const toggleFocusTask = useStore((s) => s.toggleFocusTask)
   const finishFocus = useStore((s) => s.finishFocus)
   const startBreak = useStore((s) => s.startBreak)
+  const extendBreak = useStore((s) => s.extendBreak)
   const skipBreak = useStore((s) => s.skipBreak)
   const completeTask = useStore((s) => s.completeTask)
   const dismissCompletedBanner = useStore((s) => s.dismissCompletedBanner)
+  const dismissEndingSoon = useStore((s) => s.dismissEndingSoon)
+  const dismissBreakCompleted = useStore((s) => s.dismissBreakCompleted)
+  const confirmNextFocus = useStore((s) => s.confirmNextFocus)
+  const updateSettings = useStore((s) => s.updateSettings)
 
   const navigate = useUIStore((s) => s.navigate)
   const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen)
@@ -77,13 +91,18 @@ export default function FocusPage() {
   const [mode, setMode] = useState<FocusMode>('countdown')
   const [preset, setPreset] = useState(settings.focusPresets[0] || 25)
   const [customMin, setCustomMin] = useState('')
-  const [taskId, setTaskId] = useState<number | undefined>()
+  const [selectedTaskIds, setSelectedTaskIds] = useState<number[]>([])
   const [freeProjectId, setFreeProjectId] = useState<number | undefined>()
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [dialDiameter, setDialDiameter] = useState<number>(computeDialDiameter)
+  const [breakChecks, setBreakChecks] = useState<Record<string, boolean>>({})
   const [hideDemoHint, setHideDemoHint] = useState(() => {
     try { return localStorage.getItem(DEMO_DISMISS_KEY) === '1' } catch { return false }
   })
+
+  useEffect(() => {
+    setBreakChecks({})
+  }, [breakTimer?.startedAt])
 
   useEffect(() => {
     let raf = 0
@@ -133,9 +152,20 @@ export default function FocusPage() {
 
   const optionGroups = useMemo(() => buildTaskOptionGroups(tasks, projects), [tasks, projects])
 
-  const activeTaskId = focus ? focus.taskId : taskId
-  const selectedTask = activeTaskId !== undefined ? tasks.find((t) => t.id === activeTaskId) : undefined
-  const activeProjectId = focus ? focus.projectId : (selectedTask?.projectId ?? freeProjectId)
+  const liveSelectedTaskIds = useMemo(
+    () => selectedTaskIds.filter((id) => tasks.some((t) => t.id === id && t.status !== 'done')),
+    [selectedTaskIds, tasks],
+  )
+
+  const activeTaskIds = useMemo(
+    () => (focus ? getLinkedTaskIds(focus) : liveSelectedTaskIds),
+    [focus, liveSelectedTaskIds],
+  )
+  const activeTaskIdSet = useMemo(() => new Set(activeTaskIds), [activeTaskIds])
+  const selectedTasks = useMemo(() => resolveLinkedTasks(tasks, activeTaskIds), [tasks, activeTaskIds])
+  const activeProjectId = focus
+    ? resolveFocusProjectId(tasks, activeTaskIds, focus.projectId)
+    : resolveFocusProjectId(tasks, activeTaskIds, activeTaskIds.length === 0 ? freeProjectId : undefined)
   const selectedProject = activeProjectId !== undefined ? projects.find((p) => p.id === activeProjectId) : undefined
 
   const todayEntries = useMemo(
@@ -174,7 +204,10 @@ export default function FocusPage() {
   const taskSpentMap = useMemo(() => {
     const map = new Map<number, number>()
     for (const e of entries) {
-      if (e.taskId !== undefined) map.set(e.taskId, (map.get(e.taskId) ?? 0) + Math.max(0, e.durationSec))
+      const sec = Math.max(0, e.durationSec)
+      for (const tid of getLinkedTaskIds(e)) {
+        map.set(tid, (map.get(tid) ?? 0) + sec)
+      }
     }
     return map
   }, [entries])
@@ -217,14 +250,14 @@ export default function FocusPage() {
   const upNextTasks = useMemo(() => {
     const rank = { high: 0, medium: 1, low: 2 }
     return tasks
-      .filter((t) => t.status !== 'done' && t.id !== activeTaskId)
+      .filter((t) => t.status !== 'done' && (t.id === undefined || !activeTaskIdSet.has(t.id)))
       .sort((a, b) => {
         if (a.status === 'doing' && b.status !== 'doing') return -1
         if (b.status === 'doing' && a.status !== 'doing') return 1
         return rank[a.priority] - rank[b.priority] || (a.dueDate ?? Infinity) - (b.dueDate ?? Infinity)
       })
       .slice(0, 5)
-  }, [tasks, activeTaskId])
+  }, [tasks, activeTaskIdSet])
 
   const now = focus || breakTimer ? Date.now() : nowMs
 
@@ -292,13 +325,20 @@ export default function FocusPage() {
   const roundLabel = `第 ${String(currentRound).padStart(2, '0')} 轮`
 
   const handleStart = async () => {
+    const ids = liveSelectedTaskIds
     await startFocus({
       mode,
       plannedMin: effectivePlannedMin,
-      taskId,
-      projectId: taskId === undefined ? freeProjectId : undefined,
+      taskId: ids[0],
+      taskIds: ids.length > 0 ? ids : undefined,
+      projectId: ids.length === 0 ? freeProjectId : undefined,
     })
-    showToast(mode === 'stopwatch' ? '自由正计时已开始' : `已开始 ${effectivePlannedMin} 分钟专注`, { variant: 'success' })
+    showToast(
+      mode === 'stopwatch'
+        ? (ids.length > 1 ? `已开始 ${ids.length} 项并行正计时` : '自由正计时已开始')
+        : (ids.length > 1 ? `已开始 ${effectivePlannedMin} 分钟并行专注（${ids.length} 项）` : `已开始 ${effectivePlannedMin} 分钟专注`),
+      { variant: 'success' },
+    )
   }
 
   const spaceHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {})
@@ -329,17 +369,21 @@ export default function FocusPage() {
     }
   }
 
-  const bannerTask = completedBanner?.taskId !== undefined
-    ? tasks.find((t) => t.id === completedBanner.taskId)
-    : undefined
+  const bannerTasks = useMemo(
+    () => (completedBanner ? resolveLinkedTasks(tasks, getLinkedTaskIds(completedBanner)) : []),
+    [completedBanner, tasks],
+  )
+  const unfinishedBannerTasks = useMemo(
+    () => bannerTasks.filter((t) => t.status !== 'done' && t.id !== undefined),
+    [bannerTasks],
+  )
 
   const showWelcomeHint = !hideDemoHint && entries.length === 0 && tasks.length === 0 && projects.length === 0
+  const showEndingSoonBar = Boolean(endingSoonPrompt && focus && focus.segmentStartAt !== null)
   const showCompletedBar = Boolean(completedBanner && !focus && !breakTimer)
-
-  const isCustomRunning =
-    !!focus &&
-    focus.mode === 'countdown' &&
-    !settings.focusPresets.slice(0, 3).includes(focus.plannedMin)
+  const showBreakCompletedBar = Boolean(
+    breakCompletedPrompt && settings.continuousMode && !focus && !breakTimer && !showCompletedBar,
+  )
 
   return (
     <div className="bento-focus-wrap">
@@ -360,6 +404,36 @@ export default function FocusPage() {
         </div>
 
         <div className="ctx-right">
+          {settings.floatingLocked && (
+            <button
+              className="ctx-pill-btn active"
+              title="点击解除悬浮窗鼠标穿透锁定 (Ctrl+Shift+L)"
+              onClick={() => {
+                void updateSettings({ floatingLocked: false })
+                showToast('悬浮窗已解锁，恢复拖拽与点击交互', { variant: 'info' })
+              }}
+            >
+              <Unlock size={12.5} strokeWidth={1.85} />
+              <span>解锁悬浮窗</span>
+            </button>
+          )}
+          <button
+            className={`ctx-pill-btn ${settings.continuousMode ? 'active' : ''}`}
+            title="持续循环模式：专注↔休息手动确认循环，到期前 1 分钟自动询问是否延时"
+            onClick={() => {
+              const next = !settings.continuousMode
+              void updateSettings({ continuousMode: next })
+              showToast(
+                next
+                  ? '已开启持续循环模式：到期前 1 分钟将询问延时，切换均需手动确认'
+                  : '已关闭持续循环模式',
+                { variant: 'info' },
+              )
+            }}
+          >
+            <Repeat size={12.5} strokeWidth={1.8} />
+            <span>持续循环</span>
+          </button>
           <button
             className="ctx-pill-btn"
             title="打开 / 关闭独立桌面悬浮窗 (Ctrl+Shift+M)"
@@ -380,50 +454,174 @@ export default function FocusPage() {
         </div>
       </header>
 
-      {showCompletedBar && completedBanner ? (
-        <div className="focus-banner bento-complete-bar" role="status">
-          <div className="focus-banner-head">
-            <CheckCircle2 size={14} style={{ color: 'var(--green)', flexShrink: 0 }} />
-            <span className="focus-banner-label">
-              {completedBanner.status === 'completed' ? '本轮专注已完成' : '本轮已记录'}
-            </span>
-            <span className="focus-banner-dur tabular">· {fmtDuration(completedBanner.durationSec)}</span>
-            {completedBanner.appBreakdown && completedBanner.appBreakdown.length > 0 && (
-              <span
-                className="focus-banner-apps truncate"
-                title={formatFocusAppSummary(completedBanner.appBreakdown, 8)}
-              >
-                · {formatFocusAppSummary(completedBanner.appBreakdown, 3)}
+      {showEndingSoonBar && endingSoonPrompt ? (
+        <div className="focus-banner bento-complete-bar bento-ending-soon-bar" role="status">
+          <div className="focus-banner-top">
+            <div className="focus-banner-head">
+              <Clock size={14} style={{ color: 'var(--amber)', flexShrink: 0 }} />
+              <span className="focus-banner-label">
+                专注即将结束（剩余 {fmtClock(endingSoonPrompt.remainingSec)}）
               </span>
-            )}
-          </div>
-          <div className="focus-banner-actions">
-            <button className="btn sm" onClick={() => startBreak('short')}>
-              <Coffee size={13} />短休 {settings.shortBreakMin}m
-            </button>
-            <button className="btn ghost sm" onClick={() => startBreak('long')}>
-              长休 {settings.longBreakMin}m
-            </button>
-            {bannerTask && bannerTask.status !== 'done' && (
+              <span className="focus-banner-dur">· 是否需要延长本次专注？</span>
+            </div>
+            <div className="focus-banner-actions">
+              {([5, 10, 15] as const).map((m) => (
+                <button
+                  key={m}
+                  className={m === 5 ? 'btn sm tabular' : 'btn ghost sm tabular'}
+                  onClick={() => {
+                    extendFocus(m)
+                    showToast(`已延长 ${m} 分钟`, { variant: 'success' })
+                  }}
+                >
+                  +{m}m
+                </button>
+              ))}
               <button
                 className="btn subtle sm"
-                onClick={async () => {
-                  await completeTask(bannerTask.id!)
-                  showToast(`已完成任务「${bannerTask.title}」`, { variant: 'success' })
-                  dismissCompletedBanner()
-                }}
+                onClick={() => dismissEndingSoon(endingSoonPrompt.promptKey)}
               >
-                <CheckCircle2 size={13} />标记完成
+                无需延时
               </button>
-            )}
-            <button
-              className="icon-btn sm"
-              aria-label="关闭提示"
-              title="知道了"
-              onClick={dismissCompletedBanner}
-            >
-              <X size={13} />
-            </button>
+            </div>
+          </div>
+        </div>
+      ) : showCompletedBar && completedBanner ? (
+        <div className={`focus-banner bento-complete-bar ${bannerTasks.length > 1 ? 'has-tasks' : ''}`} role="status">
+          <div className="focus-banner-top">
+            <div className="focus-banner-head">
+              <CheckCircle2 size={14} style={{ color: 'var(--green)', flexShrink: 0 }} />
+              <span className="focus-banner-label">
+                {completedBanner.status === 'completed'
+                  ? (settings.continuousMode ? '本轮专注已完成 · 确认休息' : '本轮专注已完成')
+                  : '本轮已记录'}
+              </span>
+              <span className="focus-banner-dur tabular">· {fmtDuration(completedBanner.durationSec)}</span>
+              {completedBanner.appBreakdown && completedBanner.appBreakdown.length > 0 && (
+                <span
+                  className="focus-banner-apps truncate"
+                  title={formatFocusAppSummary(completedBanner.appBreakdown, 8)}
+                >
+                  · {formatFocusAppSummary(completedBanner.appBreakdown, 3)}
+                </span>
+              )}
+            </div>
+            <div className="focus-banner-actions">
+              <button className="btn sm" onClick={() => startBreak('short')}>
+                <Coffee size={13} />短休 {settings.shortBreakMin}m
+              </button>
+              <button className="btn ghost sm" onClick={() => startBreak('long')}>
+                长休 {settings.longBreakMin}m
+              </button>
+              {settings.continuousMode && (
+                <button
+                  className="btn subtle sm"
+                  onClick={() => void confirmNextFocus()}
+                >
+                  <Play size={12} fill="currentColor" />继续专注
+                </button>
+              )}
+              {bannerTasks.length === 1 && unfinishedBannerTasks.length === 1 && (
+                <button
+                  className="btn subtle sm"
+                  onClick={async () => {
+                    const target = unfinishedBannerTasks[0]
+                    await completeTask(target.id!)
+                    showToast(`已完成任务「${target.title}」`, { variant: 'success' })
+                    dismissCompletedBanner()
+                  }}
+                >
+                  <CheckCircle2 size={13} />标记完成
+                </button>
+              )}
+              {bannerTasks.length > 1 && unfinishedBannerTasks.length > 1 && (
+                <button
+                  className="btn subtle sm"
+                  onClick={async () => {
+                    for (const t of unfinishedBannerTasks) {
+                      await completeTask(t.id!)
+                    }
+                    showToast(`已全部完成 ${unfinishedBannerTasks.length} 项并行待办`, { variant: 'success' })
+                    dismissCompletedBanner()
+                  }}
+                >
+                  <CheckCircle2 size={13} />全部完成 ({unfinishedBannerTasks.length})
+                </button>
+              )}
+              <button
+                className="icon-btn sm"
+                aria-label="关闭提示"
+                title="知道了"
+                onClick={dismissCompletedBanner}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+
+          {bannerTasks.length > 1 && (
+            <div className="focus-banner-tasks" role="group" aria-label="本轮并行待办逐项勾选">
+              <span className="focus-banner-tasks-label">本轮并行处理</span>
+              <div className="focus-banner-task-chips">
+                {bannerTasks.map((t) => {
+                  const isDone = t.status === 'done'
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`focus-banner-task-chip ${isDone ? 'done' : ''}`}
+                      disabled={isDone}
+                      onClick={async () => {
+                        if (isDone || t.id === undefined) return
+                        await completeTask(t.id)
+                        showToast(`已完成任务「${t.title}」`, { variant: 'success' })
+                      }}
+                    >
+                      <span className={`focus-banner-check ${isDone ? 'done' : ''}`} aria-hidden="true">
+                        {isDone && <Check size={9} strokeWidth={2.8} />}
+                      </span>
+                      <span className="truncate">{t.title}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : showBreakCompletedBar && breakCompletedPrompt ? (
+        <div className="focus-banner bento-complete-bar bento-next-focus-bar" role="status">
+          <div className="focus-banner-top">
+            <div className="focus-banner-head">
+              <Repeat size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+              <span className="focus-banner-label">休息已结束 · 确认进入下一轮专注</span>
+              <span className="focus-banner-dur truncate">
+                · {breakCompletedPrompt.nextTaskTitle
+                  ? `${breakCompletedPrompt.nextTaskTitle} (${breakCompletedPrompt.nextFocusMin}m)`
+                  : `自由专注 ${breakCompletedPrompt.nextFocusMin}m`}
+              </span>
+            </div>
+            <div className="focus-banner-actions">
+              <button
+                className="btn sm tabular"
+                onClick={() => void confirmNextFocus()}
+              >
+                <Play size={12} fill="currentColor" />确认专注 {breakCompletedPrompt.nextFocusMin}m
+              </button>
+              <button
+                className="btn ghost sm"
+                onClick={() => startBreak('short', 5)}
+              >
+                <Coffee size={13} />再休 5m
+              </button>
+              <button
+                className="icon-btn sm"
+                aria-label="结束本轮循环"
+                title="暂不继续"
+                onClick={dismissBreakCompleted}
+              >
+                <X size={13} />
+              </button>
+            </div>
           </div>
         </div>
       ) : dueEventPrompt ? (
@@ -534,7 +732,7 @@ export default function FocusPage() {
       <div className="bento-studio-grid">
         {/* 左主列：光学玻璃主角主舱 + 下层并排双卡 */}
         <div className="bento-left-col">
-          <section className="card bento-hero" aria-label="专注主舞台">
+          <section className={`card bento-hero ${breakTimer ? 'break-mode' : ''}`} aria-label={breakTimer ? '休息恢复主舞台' : '专注主舞台'}>
             <div className="hero-split">
               <div className="hero-dial-pane">
                 <FocusDial
@@ -547,129 +745,255 @@ export default function FocusPage() {
                   plannedLabel={plannedLabel}
                   diameter={dialDiameter}
                   isBreak={!!breakTimer}
-                  running={!!focus && focus.segmentStartAt !== null}
+                  running={Boolean((focus && focus.segmentStartAt !== null) || breakTimer)}
                 />
               </div>
 
-              <div className="hero-cockpit">
+              <div className={`hero-cockpit ${focus ? 'focusing' : ''} ${breakTimer ? 'breaking' : ''}`}>
                 <div className="hero-top-meta">
-                  <span className="bento-window-tag mono tabular">
-                    {isStopwatch && !focus ? 'FLOWTIME' : `${startLabel} – ${endLabel}`}
+                  <span className={`bento-window-tag mono tabular ${breakTimer ? 'break-tag' : ''}`}>
+                    {isStopwatch && !focus && !breakTimer ? 'FLOWTIME' : `${startLabel} – ${endLabel}`}
                   </span>
-                  <span className="bento-shortcut-hint">
-                    <kbd className="kbd">Space</kbd> {focus ? (focus.segmentStartAt === null ? '继续' : '暂停') : '开始'}
-                  </span>
+                  {breakTimer ? (
+                    <span className="bento-break-pill">
+                      <Coffee size={11} strokeWidth={2} />
+                      <span>自动追踪已暂停</span>
+                    </span>
+                  ) : (
+                    <span className="bento-shortcut-hint">
+                      <kbd className="kbd">Space</kbd> {focus ? (focus.segmentStartAt === null ? '继续' : '暂停') : '开始'}
+                    </span>
+                  )}
                 </div>
 
-                <div className="hero-title-group">
-                  <span className="hero-eyebrow">当前专注</span>
-                  <h1 className="hero-task-title">
-                    {selectedTask ? selectedTask.title : focus?.customLabel || '自由专注'}
-                  </h1>
-                </div>
-
-                {focus ? (
-                  <label className="studio-note-field">
-                    <PenLine size={13} strokeWidth={1.7} />
-                    <input
-                      placeholder="记下一句此刻进展或灵感…"
-                      value={focus.sessionNote}
-                      onChange={(e) => setFocusNote(e.target.value)}
-                    />
-                  </label>
-                ) : (
-                  <div className="hero-select-row">
-                    <div className="bento-task-select-wrap">
-                      <GroupedSelect
-                        groups={optionGroups}
-                        value={activeTaskId}
-                        onChange={(next) => {
-                          const id = typeof next === 'number' ? next : undefined
-                          setTaskId(id)
-                          if (id !== undefined) {
-                            const t = tasks.find((x) => x.id === id)
-                            if (t?.estimatedMin && mode === 'countdown') {
-                              setCustomMin(String(Math.min(240, t.estimatedMin)))
-                            }
-                          }
-                        }}
-                        placeholder="自由专注（不关联任务）"
-                        formatValue={(opt) => {
-                          if (!opt || opt.value === FREE_FOCUS_VALUE) {
-                            return <span className="gselect-option-label">自由专注（不关联任务）</span>
-                          }
-                          const t = tasks.find((x) => x.id === opt.value)
-                          const p = t?.projectId !== undefined ? projects.find((x) => x.id === t.projectId) : undefined
-                          return (
-                            <>
-                              {p && <span className="gselect-dot" style={{ background: p.color }} />}
-                              <span className="gselect-option-label">{opt.label}</span>
-                            </>
-                          )
-                        }}
-                      />
+                {breakTimer ? (
+                  <>
+                    <div className="hero-title-group">
+                      <span className="hero-eyebrow break">
+                        休息恢复中 · 远离屏幕片刻
+                      </span>
+                      <h1 className="hero-task-title">
+                        {breakTimer.kind === 'long' ? '长休息' : '短休息'}
+                      </h1>
                     </div>
-                    {activeTaskId === undefined && projects.length > 0 && (
-                      <select
-                        className="select bento-proj-select"
-                        value={freeProjectId ?? ''}
-                        onChange={(e) => setFreeProjectId(e.target.value ? Number(e.target.value) : undefined)}
+
+                    <div className="break-ritual-card" role="group" aria-label="休息恢复小贴士">
+                      <div className="break-ritual-list">
+                        {([
+                          ['eyes', '远眺 20 秒放松双眼'],
+                          ['stretch', '起身舒展肩颈腰背'],
+                          ['water', '喝一口水补充水分'],
+                        ] as const).map(([id, label]) => {
+                          const done = Boolean(breakChecks[id])
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              className={`break-ritual-chip ${done ? 'done' : ''}`}
+                              onClick={() => setBreakChecks((prev) => ({ ...prev, [id]: !prev[id] }))}
+                            >
+                              <span className={`break-ritual-dot ${done ? 'done' : ''}`} aria-hidden="true">
+                                {done && <Check size={9} strokeWidth={2.8} />}
+                              </span>
+                              <span>{label}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <div className="break-ritual-note">
+                        休息倒计时结束时会自动轻声提示，可随时延长或提前回到专注
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="hero-title-group">
+                      <span className="hero-eyebrow">
+                        {selectedTasks.length > 1 ? `并行专注 · ${selectedTasks.length} 项待办` : '当前专注'}
+                      </span>
+                      <h1
+                        className="hero-task-title"
+                        title={selectedTasks.length > 1 ? formatParallelTasksJoined(tasks, activeTaskIds) : undefined}
                       >
-                        <option value="">未分类</option>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
-                        ))}
-                      </select>
+                        {selectedTasks.length > 0
+                          ? formatParallelTasksLabel(tasks, activeTaskIds)
+                          : focus?.customLabel || '自由专注'}
+                      </h1>
+                    </div>
+
+                    {focus ? (
+                      <>
+                        <ParallelTaskStrip
+                          live
+                          tasks={selectedTasks}
+                          projects={projects}
+                          maxInline={2}
+                          onComplete={async (t) => {
+                            if (t.status === 'done' || t.id === undefined) return
+                            await completeTask(t.id)
+                            showToast(`已完成「${t.title}」，当前专注继续计时`, { variant: 'success' })
+                          }}
+                          onRemove={(id) => setFocusTasks(activeTaskIds.filter((tid) => tid !== id))}
+                          trailing={(
+                            <GroupedSelect
+                              multiple
+                              groups={optionGroups}
+                              values={activeTaskIds}
+                              onChangeMultiple={(next) => {
+                                const ids = next.filter((v): v is number => typeof v === 'number')
+                                setFocusTasks(ids)
+                              }}
+                              ariaLabel="调整本轮并行待办"
+                              maxPanelHeight={320}
+                              compactTrigger={(
+                                <span className="parallel-add-btn">
+                                  <Plus size={11} />
+                                  <span>{selectedTasks.length > 0 ? '并行' : '关联待办'}</span>
+                                </span>
+                              )}
+                            />
+                          )}
+                        />
+
+                        <label className="studio-note-field">
+                          <PenLine size={13} strokeWidth={1.7} />
+                          <input
+                            placeholder="记下一句此刻进展或灵感…"
+                            value={focus.sessionNote}
+                            onChange={(e) => setFocusNote(e.target.value)}
+                          />
+                        </label>
+                      </>
+                    ) : (
+                      <>
+                        <div className="hero-select-row">
+                          <div className="bento-task-select-wrap">
+                            <GroupedSelect
+                              multiple
+                              groups={optionGroups}
+                              values={liveSelectedTaskIds}
+                              onChangeMultiple={(next) => {
+                                const ids = next.filter((v): v is number => typeof v === 'number')
+                                setSelectedTaskIds(ids)
+                                if (ids.length === 1 && mode === 'countdown') {
+                                  const t = tasks.find((x) => x.id === ids[0])
+                                  if (t?.estimatedMin) {
+                                    setCustomMin(String(Math.min(240, t.estimatedMin)))
+                                  }
+                                }
+                              }}
+                              placeholder="自由专注（不关联任务，支持多选并行）"
+                              maxPanelHeight={360}
+                              formatValue={(opt) => {
+                                if (selectedTasks.length === 0 || !opt || opt.value === FREE_FOCUS_VALUE) {
+                                  return <span className="gselect-option-label">自由专注（不关联任务）</span>
+                                }
+                                if (selectedTasks.length === 1) {
+                                  const t = selectedTasks[0]
+                                  const p = t.projectId !== undefined ? projects.find((x) => x.id === t.projectId) : undefined
+                                  return (
+                                    <>
+                                      {p && <span className="gselect-dot" style={{ background: p.color }} />}
+                                      <span className="gselect-option-label">{t.title}</span>
+                                    </>
+                                  )
+                                }
+                                return (
+                                  <>
+                                    <span className="gselect-parallel-badge">并行 {selectedTasks.length} 项</span>
+                                    <span className="gselect-option-label">
+                                      {selectedTasks[0].title} +{selectedTasks.length - 1}
+                                    </span>
+                                  </>
+                                )
+                              }}
+                            />
+                          </div>
+                          {liveSelectedTaskIds.length === 0 && projects.length > 0 && (
+                            <select
+                              className="select bento-proj-select"
+                              value={freeProjectId ?? ''}
+                              onChange={(e) => setFreeProjectId(e.target.value ? Number(e.target.value) : undefined)}
+                            >
+                              <option value="">未分类</option>
+                              {projects.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+
+                        {selectedTasks.length > 1 && (
+                          <ParallelTaskStrip
+                            tasks={selectedTasks}
+                            projects={projects}
+                            maxInline={2}
+                            onRemove={(id) => setSelectedTaskIds((prev) => prev.filter((tid) => tid !== id))}
+                            onClearAll={() => setSelectedTaskIds([])}
+                          />
+                        )}
+                      </>
                     )}
+                  </>
+                )}
+
+                {!focus && !breakTimer && (
+                  <div className="bento-preset-group" role="group" aria-label="时长与模式">
+                    {settings.focusPresets.slice(0, 3).map((m) => {
+                      const active = mode === 'countdown' && !customMin && preset === m
+                      return (
+                        <button
+                          key={m}
+                          className={`bento-preset-pill tabular ${active ? 'active' : ''}`}
+                          onClick={() => {
+                            setMode('countdown')
+                            setCustomMin('')
+                            setPreset(m)
+                          }}
+                        >
+                          {m}m
+                        </button>
+                      )
+                    })}
+                    <input
+                      className="bento-custom-input tabular"
+                      type="number"
+                      min="1"
+                      max="240"
+                      placeholder="自定"
+                      aria-label="自定义分钟数"
+                      value={customMin}
+                      onChange={(e) => {
+                        setMode('countdown')
+                        setCustomMin(e.target.value)
+                      }}
+                    />
+                    <button
+                      className={`bento-preset-pill ${activeMode === 'stopwatch' ? 'active' : ''}`}
+                      onClick={() => setMode('stopwatch')}
+                    >
+                      正计时
+                    </button>
                   </div>
                 )}
 
-                <div className="bento-preset-group" role="group" aria-label="时长与模式">
-                  {settings.focusPresets.slice(0, 3).map((m) => {
-                    const active = focus
-                      ? focus.mode === 'countdown' && focus.plannedMin === m
-                      : mode === 'countdown' && !customMin && preset === m
-                    return (
-                      <button
-                        key={m}
-                        disabled={!!focus}
-                        className={`bento-preset-pill tabular ${active ? (focus ? 'running-active' : 'active') : ''}`}
-                        onClick={() => {
-                          setMode('countdown')
-                          setCustomMin('')
-                          setPreset(m)
-                        }}
-                      >
-                        {m}m
-                      </button>
-                    )
-                  })}
-                  <input
-                    className={`bento-custom-input tabular ${isCustomRunning ? 'running-active' : ''}`}
-                    type="number"
-                    min="1"
-                    max="240"
-                    disabled={!!focus}
-                    placeholder="自定"
-                    aria-label="自定义分钟数"
-                    value={isCustomRunning ? String(focus.plannedMin) : customMin}
-                    onChange={(e) => {
-                      setMode('countdown')
-                      setCustomMin(e.target.value)
-                    }}
-                  />
-                  <button
-                    disabled={!!focus}
-                    className={`bento-preset-pill ${activeMode === 'stopwatch' ? (focus ? 'running-active' : 'active') : ''}`}
-                    onClick={() => setMode('stopwatch')}
-                  >
-                    正计时
-                  </button>
-                </div>
-
                 <div className="hero-actions">
                   {breakTimer ? (
-                    <button className="btn-orb-primary wide" onClick={skipBreak}>跳过休息</button>
+                    <>
+                      <button
+                        className="btn-orb-ghost"
+                        title="延长休息 5 分钟"
+                        onClick={() => {
+                          extendBreak(5)
+                          showToast('休息已延长 5 分钟', { variant: 'info' })
+                        }}
+                      >
+                        <Plus size={13} />延长 5m
+                      </button>
+                      <button className="btn-orb-primary" onClick={skipBreak}>
+                        提前结束休息
+                      </button>
+                    </>
                   ) : !focus ? (
                     <button className="btn-orb-primary wide" onClick={() => void handleStart()}>
                       <Play size={14} fill="currentColor" />
@@ -911,9 +1235,19 @@ export default function FocusPage() {
                       <div
                         className="queue-item-main"
                         onClick={() => {
-                          if (!focus) {
-                            setTaskId(t.id)
-                            if (t.estimatedMin && mode === 'countdown') setCustomMin(String(Math.min(240, t.estimatedMin)))
+                          if (t.id === undefined) return
+                          if (focus) {
+                            toggleFocusTask(t.id)
+                            showToast(`已将「${t.title}」加入本轮并行专注`, { variant: 'info' })
+                          } else {
+                            setSelectedTaskIds((prev) => {
+                              if (prev.includes(t.id!)) return prev
+                              const next = [...prev, t.id!]
+                              if (next.length === 1 && t.estimatedMin && mode === 'countdown') {
+                                setCustomMin(String(Math.min(240, t.estimatedMin)))
+                              }
+                              return next
+                            })
                           }
                         }}
                       >
@@ -933,21 +1267,35 @@ export default function FocusPage() {
                           )}
                         </div>
                       </div>
-                      <button
-                        className="icon-btn sm spatial-queue-play"
-                        title="立即开始"
-                        disabled={!!focus}
-                        onClick={async () => {
-                          await startFocus({
-                            mode,
-                            plannedMin: t.estimatedMin || effectivePlannedMin,
-                            taskId: t.id,
-                          })
-                          showToast(`已开始专注「${t.title}」`, { variant: 'success' })
-                        }}
-                      >
-                        <Play size={11} fill="currentColor" />
-                      </button>
+                      {focus ? (
+                        <button
+                          className="icon-btn sm spatial-queue-play"
+                          title="加入本轮并行专注"
+                          aria-label={`加入本轮并行专注：${t.title}`}
+                          onClick={() => {
+                            if (t.id === undefined) return
+                            toggleFocusTask(t.id)
+                            showToast(`已将「${t.title}」加入本轮并行专注`, { variant: 'info' })
+                          }}
+                        >
+                          <Plus size={12} />
+                        </button>
+                      ) : (
+                        <button
+                          className="icon-btn sm spatial-queue-play"
+                          title="立即开始"
+                          onClick={async () => {
+                            await startFocus({
+                              mode,
+                              plannedMin: t.estimatedMin || effectivePlannedMin,
+                              taskId: t.id,
+                            })
+                            showToast(`已开始专注「${t.title}」`, { variant: 'success' })
+                          }}
+                        >
+                          <Play size={11} fill="currentColor" />
+                        </button>
+                      )}
                     </div>
                   )
                 })}
@@ -977,15 +1325,17 @@ export default function FocusPage() {
             {todayLogEntries.length > 0 ? (
               <div className="bento-log-list">
                 {todayLogEntries.map((entry) => {
-                  const task = entry.taskId !== undefined ? tasks.find((t) => t.id === entry.taskId) : undefined
-                  const title = task?.title || entry.note?.trim() || CATEGORY_LABEL[entry.category]
+                  const linkedIds = getLinkedTaskIds(entry)
+                  const joinedTitle = formatParallelTasksJoined(tasks, linkedIds)
+                  const title = joinedTitle || entry.note?.trim() || CATEGORY_LABEL[entry.category]
                   return (
                     <div className="bento-log-row" key={entry.id ?? `${entry.startAt}-${entry.endAt}`}>
                       <span className="bento-log-bar" style={{ background: CATEGORY_COLOR[entry.category] }} />
                       <div className="bento-log-main">
-                        <div className="bento-log-title truncate">{title}</div>
+                        <div className="bento-log-title truncate" title={title}>{title}</div>
                         <div className="bento-log-time tabular">
                           {fmtTime(entry.startAt)} — {fmtTime(entry.endAt)} · {CATEGORY_LABEL[entry.category]}
+                          {linkedIds.length > 1 ? ` · 并行 ${linkedIds.length} 项` : ''}
                         </div>
                         {entry.appBreakdown && entry.appBreakdown.length > 0 && (
                           <div

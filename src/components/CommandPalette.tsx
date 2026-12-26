@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart3, CalendarDays, Download, Focus, FolderKanban, Keyboard,
-  ListTodo, Moon, Music2, Pause, PictureInPicture2, Play, Plus, Search,
-  Settings2, SkipBack, SkipForward, Square, Sun, Timer,
+  ListTodo, Lock, Moon, Music2, Pause, PictureInPicture2, Play, Plus, Repeat, Search,
+  Settings2, SkipBack, SkipForward, Square, Sun, Timer, Unlock,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
@@ -153,7 +153,40 @@ export default function CommandPalette() {
     // 快捷动作
     list.push(
       { id: 'act-new-proj', group: '操作', label: '新建项目', icon: Plus, run: () => openProjectModal('new') },
+      {
+        id: 'act-continuous-mode',
+        group: '操作',
+        label: settings.continuousMode ? '关闭持续专注循环模式' : '开启持续专注循环模式（专注↔休息）',
+        icon: Repeat,
+        run: async () => {
+          const next = !settings.continuousMode
+          await updateSettings({ continuousMode: next })
+          showToast(
+            next
+              ? '已开启持续循环模式：到期前 1 分钟询问延时，切换均需手动确认'
+              : '已关闭持续循环模式',
+            { variant: 'info' },
+          )
+        },
+      },
       { id: 'act-mini', group: '操作', label: '打开 / 关闭独立玻璃悬浮窗', meta: 'Ctrl Shift M', icon: PictureInPicture2, run: () => void toggleFloating() },
+      {
+        id: 'act-float-lock',
+        group: '操作',
+        label: settings.floatingLocked ? '解锁桌面悬浮窗' : '锁定桌面悬浮窗（鼠标穿透）',
+        meta: 'Ctrl Shift L',
+        icon: settings.floatingLocked ? Unlock : Lock,
+        run: async () => {
+          const next = !settings.floatingLocked
+          await updateSettings({ floatingLocked: next })
+          showToast(
+            next
+              ? '悬浮窗已锁定（鼠标穿透），按 Ctrl+Shift+L 可随时解锁'
+              : '悬浮窗已解锁，恢复拖拽与点击交互',
+            { variant: 'info' },
+          )
+        },
+      },
       {
         id: 'act-media-toggle',
         group: '系统媒体',

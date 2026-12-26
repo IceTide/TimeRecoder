@@ -2,10 +2,41 @@ export const MIN_GLASS_OPACITY = 25
 export const MAX_GLASS_OPACITY = 92
 export const DEFAULT_GLASS_OPACITY = 60
 
+export const MIN_FLOATING_OPACITY = 20
+export const MAX_FLOATING_OPACITY = 100
+export const DEFAULT_FLOATING_OPACITY = 76
+
+export const MIN_FLOATING_SCALE = 80
+export const MAX_FLOATING_SCALE = 135
+export const DEFAULT_FLOATING_SCALE = 100
+
+function parseFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    const n = Number(trimmed)
+    return Number.isFinite(n) ? n : null
+  }
+  return null
+}
+
 export function clampGlassOpacity(value: unknown, fallback = DEFAULT_GLASS_OPACITY): number {
-  const n = typeof value === 'number' ? value : Number(value)
-  if (!Number.isFinite(n)) return fallback
+  const n = parseFiniteNumber(value)
+  if (n === null) return fallback
   return Math.max(MIN_GLASS_OPACITY, Math.min(MAX_GLASS_OPACITY, Math.round(n)))
+}
+
+export function clampFloatingOpacity(value: unknown, fallback = DEFAULT_FLOATING_OPACITY): number {
+  const n = parseFiniteNumber(value)
+  if (n === null) return fallback
+  return Math.max(MIN_FLOATING_OPACITY, Math.min(MAX_FLOATING_OPACITY, Math.round(n)))
+}
+
+export function clampFloatingScale(value: unknown, fallback = DEFAULT_FLOATING_SCALE): number {
+  const n = parseFiniteNumber(value)
+  if (n === null) return fallback
+  return Math.max(MIN_FLOATING_SCALE, Math.min(MAX_FLOATING_SCALE, Math.round(n)))
 }
 
 export interface GlassAlphaTokens {
@@ -33,6 +64,16 @@ export function computeGlassAlphaTokens(opacityPct: number): GlassAlphaTokens {
   }
 }
 
+export function computeFloatingAlphaTokens(opacityPct: number): { floatDark: string; floatLight: string } {
+  const pct = clampFloatingOpacity(opacityPct)
+  const ratio = (pct - MIN_FLOATING_OPACITY) / (MAX_FLOATING_OPACITY - MIN_FLOATING_OPACITY)
+  const fmt = (v: number) => Math.min(0.98, Math.max(0.14, v)).toFixed(2)
+  return {
+    floatDark: fmt(0.18 + ratio * 0.80),
+    floatLight: fmt(0.16 + ratio * 0.82),
+  }
+}
+
 export function applyGlassOpacityToDom(opacityPct: number): number {
   const clamped = clampGlassOpacity(opacityPct)
   if (typeof document !== 'undefined') {
@@ -43,6 +84,17 @@ export function applyGlassOpacityToDom(opacityPct: number): number {
     style.setProperty('--glass-alpha-strong', t.strong)
     style.setProperty('--glass-alpha-topbar', t.topbar)
     style.setProperty('--glass-alpha-resize', t.resize)
+    style.setProperty('--glass-alpha-float-dark', t.floatDark)
+    style.setProperty('--glass-alpha-float-light', t.floatLight)
+  }
+  return clamped
+}
+
+export function applyFloatingOpacityToDom(opacityPct: number): number {
+  const clamped = clampFloatingOpacity(opacityPct)
+  if (typeof document !== 'undefined') {
+    const t = computeFloatingAlphaTokens(clamped)
+    const style = document.documentElement.style
     style.setProperty('--glass-alpha-float-dark', t.floatDark)
     style.setProperty('--glass-alpha-float-light', t.floatLight)
   }

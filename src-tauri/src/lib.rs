@@ -1,6 +1,7 @@
 mod commands;
 mod engine;
 mod floating;
+mod leveldb_rekey;
 mod media_control;
 mod storage;
 mod tray;
@@ -82,6 +83,7 @@ pub fn configure_main_window(app: &AppHandle, win: &WebviewWindow, show: bool) {
         let _ = win.show();
         let _ = win.set_focus();
     }
+    win_monitor::disable_webview2_non_client_regions(win);
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         win_monitor::enable_flicker_free_resize(hwnd.0 as isize);
@@ -163,6 +165,10 @@ pub fn run() {
                         Some(Modifiers::CONTROL | Modifiers::SHIFT),
                         Code::KeyD,
                     );
+                    let lock_sc = Shortcut::new(
+                        Some(Modifiers::CONTROL | Modifiers::SHIFT),
+                        Code::KeyL,
+                    );
                     if shortcut == &focus_sc {
                         let app_bg = app.clone();
                         std::thread::spawn(move || {
@@ -172,6 +178,11 @@ pub fn run() {
                         let app_bg = app.clone();
                         std::thread::spawn(move || {
                             commands::toggle_main_window(&app_bg);
+                        });
+                    } else if shortcut == &lock_sc {
+                        let app_bg = app.clone();
+                        std::thread::spawn(move || {
+                            engine::toggle_floating_locked(&app_bg, true);
                         });
                     }
                 })
@@ -197,8 +208,10 @@ pub fn run() {
 
             let sc_focus = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyF);
             let sc_toggle = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyD);
+            let sc_lock = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyL);
             let _ = app.global_shortcut().register(sc_focus);
             let _ = app.global_shortcut().register(sc_toggle);
+            let _ = app.global_shortcut().register(sc_lock);
 
             engine::spawn_engine_loop(handle.clone());
             media_control::spawn_media_worker(handle.clone());
@@ -219,6 +232,7 @@ pub fn run() {
             commands::get_floating_state,
             commands::send_floating_command,
             commands::resize_floating_window,
+            commands::set_floating_hit_rects,
             commands::start_floating_drag,
             commands::move_floating_drag,
             commands::end_floating_drag,
@@ -240,11 +254,16 @@ pub fn run() {
             commands::engine_resume_focus,
             commands::engine_extend_focus,
             commands::engine_set_focus_note,
+            commands::engine_set_focus_tasks,
             commands::engine_finish_focus,
             commands::engine_cancel_focus,
             commands::engine_start_break,
+            commands::engine_extend_break,
             commands::engine_skip_break,
             commands::engine_dismiss_banner,
+            commands::engine_dismiss_ending_soon,
+            commands::engine_dismiss_break_completed,
+            commands::engine_confirm_next_focus,
             commands::engine_snooze_schedule,
             commands::media_get_state,
             commands::media_control_action,

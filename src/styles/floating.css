@@ -215,6 +215,46 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
   border-color: rgba(0, 0, 0, 0.07);
 }
 
+.rize-lock-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+}
+
+.rize-minimal-lock-pip {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: rgba(24, 24, 28, 0.9);
+  border: 1px solid var(--accent-line);
+}
+
+[data-theme='light'] .rize-minimal-lock-pip {
+  background: rgba(250, 250, 252, 0.94);
+}
+
+.rize-stack.locked,
+.rize-stack.locked * {
+  pointer-events: none !important;
+  cursor: default !important;
+}
+
+.rize-stack.locked .rize-todo-head-actions {
+  display: none;
+}
+
 .rize-pill.dragging {
   cursor: grabbing;
 }
@@ -247,6 +287,55 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
     0 14px 30px -6px rgba(0, 0, 0, 0.15);
 }
 
+/* Restorative sage-jade frosted glass break pill */
+.rize-pill.break-mode {
+  background-image:
+    var(--frost-grain),
+    linear-gradient(
+      135deg,
+      rgba(22, 54, 41, var(--glass-alpha-float-dark)),
+      rgba(17, 38, 31, var(--glass-alpha-float-dark))
+    );
+  border-color: rgba(98, 186, 132, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(164, 234, 190, 0.14),
+    0 0 0 1px rgba(10, 30, 22, 0.48),
+    0 14px 34px -8px rgba(12, 46, 30, 0.58);
+  color: #E4F6EA;
+}
+
+.rize-pill.break-mode:hover {
+  border-color: rgba(114, 202, 148, 0.46);
+  box-shadow:
+    inset 0 1px 0 rgba(176, 240, 200, 0.18),
+    0 0 0 1px rgba(88, 168, 115, 0.22),
+    0 16px 36px -6px rgba(12, 46, 30, 0.64);
+}
+
+[data-theme='light'] .rize-pill.break-mode {
+  background-image:
+    var(--frost-grain),
+    linear-gradient(
+      135deg,
+      rgba(226, 245, 234, var(--glass-alpha-float-light)),
+      rgba(237, 249, 242, var(--glass-alpha-float-light))
+    );
+  border-color: rgba(58, 125, 84, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 0 0 0.5px rgba(42, 102, 65, 0.14),
+    0 12px 28px -8px rgba(38, 96, 60, 0.17);
+  color: #1A452D;
+}
+
+[data-theme='light'] .rize-pill.break-mode:hover {
+  border-color: rgba(58, 125, 84, 0.44);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 0 0 0.5px rgba(42, 102, 65, 0.20),
+    0 14px 30px -6px rgba(38, 96, 60, 0.22);
+}
+
 .rize-border-svg {
   position: absolute;
   inset: -1px;
@@ -271,8 +360,75 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
   transition: stroke-dashoffset 0.35s linear, stroke 0.25s ease, opacity 0.2s ease;
 }
 
-/* Flat architectural Swiss micro-chronograph emblem */
+.rize-pill.break-mode .rize-border-track {
+  stroke: rgba(88, 168, 115, 0.28);
+}
+
+[data-theme='light'] .rize-pill.break-mode .rize-border-track {
+  stroke: rgba(58, 125, 84, 0.22);
+}
+
+.rize-pill.break-mode .rize-divider {
+  background: rgba(116, 202, 148, 0.34);
+}
+
+[data-theme='light'] .rize-pill.break-mode .rize-divider {
+  background: rgba(58, 125, 84, 0.24);
+}
+
+.rize-pill.break-mode .rize-menu-btn {
+  background: rgba(88, 168, 115, 0.13);
+  border-color: rgba(108, 194, 140, 0.25);
+  color: #A2DBB7;
+}
+
+.rize-pill.break-mode .rize-menu-btn:hover {
+  background: rgba(88, 168, 115, 0.24);
+  border-color: rgba(124, 210, 156, 0.40);
+  color: #E4F6EA;
+}
+
+[data-theme='light'] .rize-pill.break-mode .rize-menu-btn {
+  background: rgba(58, 125, 84, 0.10);
+  border-color: rgba(58, 125, 84, 0.20);
+  color: #2D6E46;
+}
+
+[data-theme='light'] .rize-pill.break-mode .rize-menu-btn:hover {
+  background: rgba(58, 125, 84, 0.18);
+  border-color: rgba(58, 125, 84, 0.34);
+  color: #1A452D;
+}
+
+.rize-break-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2.5px 7px;
+  border-radius: 999px;
+  color: #84D9A3;
+  background: rgba(88, 168, 115, 0.18);
+  border: 1px solid rgba(104, 192, 136, 0.28);
+  letter-spacing: 0.02em;
+}
+
+[data-theme='light'] .rize-break-tag {
+  color: #266740;
+  background: rgba(58, 125, 84, 0.13);
+  border-color: rgba(58, 125, 84, 0.24);
+}
+
+@keyframes rize-break-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(88, 168, 115, 0.24);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(88, 168, 115, 0.04);
+  }
+}
+
 .rize-emblem {
+  position: relative;
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -282,6 +438,33 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
   background: rgba(255, 255, 255, 0.055);
   border: 1px solid rgba(255, 255, 255, 0.08);
   color: #F5F5F7;
+}
+
+.rize-emblem.break {
+  background: rgba(88, 168, 115, 0.18);
+  border-color: rgba(110, 198, 144, 0.34);
+  color: #8BE0AA;
+}
+
+.rize-emblem.break.icon-coffee {
+  animation: rize-break-breathe 4.6s ease-in-out infinite;
+}
+
+[data-theme='light'] .rize-emblem.break {
+  background: rgba(58, 125, 84, 0.12);
+  border-color: rgba(58, 125, 84, 0.26);
+  color: #2C6F47;
+}
+
+.rize-emblem-center-icon {
+  position: absolute;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rize-emblem.break.icon-coffee {
+    animation: none;
+  }
 }
 
 [data-theme='light'] .rize-emblem {
@@ -436,6 +619,197 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
   color: var(--text-strong);
 }
 
+/* Focus completion break prompt card */
+.rize-complete-card {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  width: 248px;
+  padding: 9px 10px 9px 11px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(30, 30, 34, var(--glass-alpha-float-dark)), rgba(30, 30, 34, var(--glass-alpha-float-dark)));
+  background-repeat: repeat, no-repeat;
+  background-size: 140px 140px, 100% 100%;
+  backdrop-filter: blur(44px) saturate(108%);
+  -webkit-backdrop-filter: blur(44px) saturate(108%);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-highlight), 0 0 0 1px rgba(0, 0, 0, 0.42), 0 16px 34px -8px rgba(0, 0, 0, 0.54);
+  color: #F5F5F7;
+  animation: rize-pop 0.16s var(--ease);
+}
+
+[data-theme='light'] .rize-complete-card {
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(250, 250, 252, var(--glass-alpha-float-light)), rgba(250, 250, 252, var(--glass-alpha-float-light)));
+  background-repeat: repeat, no-repeat;
+  background-size: 140px 140px, 100% 100%;
+  backdrop-filter: blur(44px) saturate(108%);
+  -webkit-backdrop-filter: blur(44px) saturate(108%);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-highlight), 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 28px -8px rgba(0, 0, 0, 0.12);
+  color: #1D1D1F;
+}
+
+.rize-complete-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rize-complete-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rize-complete-icon {
+  color: var(--green);
+  flex-shrink: 0;
+}
+
+.rize-complete-title {
+  font-size: 12.2px;
+  font-weight: 600;
+  color: var(--text-strong);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.rize-complete-dur {
+  font-family: var(--font-mono);
+  font-size: 10.2px;
+  font-weight: 600;
+  color: var(--green);
+  background: var(--green-soft);
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+
+.rize-complete-sub {
+  font-size: 11px;
+  color: var(--text-faint);
+  line-height: 1.3;
+}
+
+.rize-complete-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rize-complete-btn {
+  flex: 1;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: var(--inset);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.rize-complete-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+}
+
+.rize-complete-btn.primary {
+  background: var(--btn-primary-bg);
+  border-color: transparent;
+  color: var(--btn-primary-text);
+}
+
+.rize-complete-btn.primary:hover {
+  background: var(--btn-primary-hover);
+}
+
+.rize-complete-lock-hint {
+  font-size: 10px;
+  color: var(--text-faint);
+  text-align: center;
+  padding-top: 1px;
+}
+
+.rize-extend-card {
+  border-color: rgba(201, 150, 82, 0.34);
+}
+
+[data-theme='light'] .rize-extend-card {
+  border-color: rgba(166, 117, 52, 0.30);
+}
+
+.rize-extend-icon {
+  color: var(--amber);
+  flex-shrink: 0;
+}
+
+.rize-extend-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--amber);
+  background: var(--amber-soft);
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+
+.rize-extend-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.rize-extend-skip {
+  width: 100%;
+  height: 22px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  transition: background 0.14s, color 0.14s;
+}
+
+.rize-extend-skip:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.rize-next-focus-card {
+  border-color: var(--accent-line);
+}
+
+.rize-next-focus-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.rize-next-focus-badge {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+
 /* Quick-action popover menu */
 .rize-menu {
   pointer-events: auto;
@@ -471,6 +845,28 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
     var(--card-highlight),
     0 0 0 0.5px rgba(0, 0, 0, 0.08),
     0 16px 36px -10px rgba(0, 0, 0, 0.12);
+}
+
+.rize-menu.break-mode {
+  background-image:
+    var(--frost-grain),
+    linear-gradient(
+      155deg,
+      rgba(22, 46, 36, var(--glass-alpha-float-dark)),
+      rgba(20, 34, 29, var(--glass-alpha-float-dark))
+    );
+  border-color: rgba(98, 186, 132, 0.30);
+}
+
+[data-theme='light'] .rize-menu.break-mode {
+  background-image:
+    var(--frost-grain),
+    linear-gradient(
+      155deg,
+      rgba(232, 247, 238, var(--glass-alpha-float-light)),
+      rgba(243, 250, 246, var(--glass-alpha-float-light))
+    );
+  border-color: rgba(58, 125, 84, 0.26);
 }
 
 @keyframes rize-pop {
@@ -641,6 +1037,33 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
 .rize-toggle-row:hover {
   background: var(--surface-hover);
   color: var(--text-strong);
+}
+
+.rize-toggle-row-sub {
+  height: auto;
+  padding: 5px 6px;
+  gap: 8px;
+}
+
+.rize-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+}
+
+.rize-toggle-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1.25;
+}
+
+.rize-toggle-sub {
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--text-faint);
 }
 
 .rize-toggle-row.active {
@@ -817,4 +1240,458 @@ html[data-floating-window='1'] ::-webkit-scrollbar {
 .rize-foot-btn.danger:hover {
   background: var(--red-soft);
   color: var(--red);
+}
+
+/* Optional floating TODO list card */
+.rize-todo-card {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  width: 248px;
+  border-radius: 14px;
+  padding: 8px 8px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(30, 30, 34, var(--glass-alpha-float-dark)), rgba(30, 30, 34, var(--glass-alpha-float-dark)));
+  background-repeat: repeat, no-repeat;
+  background-size: 140px 140px, 100% 100%;
+  backdrop-filter: blur(44px) saturate(108%);
+  -webkit-backdrop-filter: blur(44px) saturate(108%);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-highlight), 0 0 0 1px rgba(0, 0, 0, 0.42), 0 16px 36px -10px rgba(0, 0, 0, 0.54);
+  color: var(--text);
+  animation: rize-pop 0.16s var(--ease);
+}
+
+[data-theme='light'] .rize-todo-card {
+  background-image: var(--frost-grain), linear-gradient(0deg, rgba(250, 250, 252, var(--glass-alpha-float-light)), rgba(250, 250, 252, var(--glass-alpha-float-light)));
+  background-repeat: repeat, no-repeat;
+  background-size: 140px 140px, 100% 100%;
+  backdrop-filter: blur(44px) saturate(108%);
+  -webkit-backdrop-filter: blur(44px) saturate(108%);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-highlight), 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 14px 32px -10px rgba(0, 0, 0, 0.12);
+  color: #1D1D1F;
+}
+
+.rize-todo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 3px 3px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.rize-todo-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-sub);
+}
+
+.rize-todo-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-faint);
+}
+
+.rize-todo-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rize-todo-icon-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+  transition: background 0.14s, color 0.14s;
+}
+
+.rize-todo-icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.rize-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 196px;
+  overflow-y: auto;
+}
+
+.rize-todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 5px;
+  border-radius: 8px;
+  min-width: 0;
+  transition: background 0.14s var(--ease);
+}
+
+.rize-todo-item:hover {
+  background: var(--surface-hover);
+}
+
+.rize-todo-item.focusing {
+  background: var(--accent-soft);
+}
+
+.rize-todo-check {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 1.4px solid var(--border-strong);
+  color: transparent;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.rize-todo-check.prio-high {
+  border-color: var(--red);
+}
+
+.rize-todo-check.prio-medium {
+  border-color: var(--amber);
+}
+
+.rize-todo-check.prio-low {
+  border-color: var(--text-faint);
+}
+
+.rize-todo-check:hover {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.rize-todo-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rize-todo-title {
+  font-size: 11.8px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text-strong);
+}
+
+.rize-todo-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--text-faint);
+}
+
+.rize-todo-proj {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 96px;
+}
+
+.rize-todo-proj i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.rize-todo-est {
+  flex-shrink: 0;
+}
+
+.rize-todo-due {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.rize-todo-due.overdue {
+  color: var(--red);
+}
+
+.rize-todo-due.today {
+  color: var(--accent);
+}
+
+.rize-todo-due.soon {
+  color: var(--amber);
+}
+
+.rize-todo-focusing {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  align-self: center;
+  line-height: 1.2;
+  border: none;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+
+.rize-todo-focusing:hover {
+  background: rgba(239, 68, 68, 0.18);
+  color: var(--red);
+}
+
+[data-theme='light'] .rize-todo-focusing {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.rize-todo-hover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.rize-todo-card.compact .rize-todo-list {
+  max-height: 146px;
+}
+
+.rize-sched-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 6px;
+  border-radius: 9px;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.rize-sched-item:hover {
+  background: var(--surface-hover);
+}
+
+.rize-sched-item.live {
+  background: var(--accent-soft);
+}
+
+.rize-sched-item.past {
+  opacity: 0.56;
+}
+
+.rize-sched-item.past .rize-todo-title {
+  text-decoration: line-through;
+}
+
+.rize-sched-bar {
+  width: 3px;
+  height: 26px;
+  margin-top: 2px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.rize-sched-bar.live {
+  box-shadow: 0 0 8px currentColor;
+}
+
+.rize-sched-time {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.rize-sched-live-pill {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.10);
+  padding: 1px 5px;
+  border-radius: 999px;
+  line-height: 1.3;
+}
+
+[data-theme='light'] .rize-sched-live-pill {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.rize-sched-item:hover .rize-todo-focus-btn {
+  opacity: 1;
+}
+
+.rize-tune-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.rize-tune-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rize-tune-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rize-tune-val {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--text-sub);
+  min-width: 34px;
+  text-align: right;
+}
+
+.rize-scale-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rize-scale-pill {
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-sub);
+  background: var(--inset);
+  border: 1px solid transparent;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.rize-scale-pill:hover {
+  color: var(--text-strong);
+  background: var(--surface-hover);
+}
+
+.rize-scale-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.rize-tune-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--slider-pct, 50%),
+    rgba(128, 128, 140, 0.28) var(--slider-pct, 50%),
+    rgba(128, 128, 140, 0.28) 100%
+  );
+}
+
+.rize-tune-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  border: 1.5px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.rize-tune-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+.rize-todo-focus-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  color: var(--text-sub);
+  background: var(--inset);
+  opacity: 0;
+  transition: opacity 0.14s, background 0.14s, color 0.14s;
+}
+
+.rize-todo-item:hover .rize-todo-focus-btn,
+.rize-todo-focus-btn:focus-visible {
+  opacity: 1;
+}
+
+.rize-todo-focus-btn:hover {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+}
+
+.rize-todo-empty {
+  padding: 12px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.rize-todo-empty-cta {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--inset);
+  border: 1px solid var(--border-soft);
+  font-size: 10.5px;
+  color: var(--text-sub);
+  transition: background 0.14s, color 0.14s;
+}
+
+.rize-todo-empty-cta:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.rize-todo-more {
+  width: 100%;
+  height: 26px;
+  border-radius: 0 0 8px 8px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  border-top: 1px solid var(--border-soft);
+  padding-top: 4px;
+  transition: background 0.14s, color 0.14s;
+}
+
+.rize-todo-more:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
 }

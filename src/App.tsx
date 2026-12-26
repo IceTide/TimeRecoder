@@ -11,6 +11,7 @@ import { useObsidianAutoWrite } from './hooks/useObsidianLog'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useStore } from './store/useStore'
 import { useUIStore } from './store/useUIStore'
+import { resolveMainWindowDragAction } from './domain/windowDrag'
 
 const SchedulePage = lazy(() => import('./pages/SchedulePage'))
 const TodoPage = lazy(() => import('./pages/TodoPage'))
@@ -53,6 +54,30 @@ function AppContent() {
     void loadAll()
   }, [loadAll])
 
+  useEffect(() => {
+    const isTauriWin = Boolean(
+      window.electronAPI?.isTauri && window.electronAPI?.platform === 'win32',
+    )
+    if (!isTauriWin) return
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target instanceof Element ? e.target : null
+      const action = resolveMainWindowDragAction(target, {
+        button: e.button,
+        detail: e.detail,
+        defaultPrevented: e.defaultPrevented,
+        isTauriWin: true,
+      })
+      if (action === 'drag') {
+        window.electronAPI?.startNativeDrag?.()
+      } else if (action === 'toggle-maximize') {
+        e.preventDefault()
+        window.electronAPI?.windowToggleMaximize?.()
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    return () => document.removeEventListener('mousedown', onMouseDown)
+  }, [])
+
   useGlobalTimers()
   useFocusGuard()
   useObsidianAutoWrite()
@@ -82,6 +107,7 @@ function AppContent() {
   }
 
   const isSpatialFocus = route.type === 'focus'
+  const isSettingsPage = route.type === 'settings'
   const showTauriWinControls = Boolean(
     window.electronAPI?.isTauri && window.electronAPI?.platform === 'win32',
   )
@@ -92,8 +118,6 @@ function AppContent() {
       <div className="app-shell">
         <div
           className="win-titlebar-drag"
-          data-tauri-drag-region={showTauriWinControls ? '' : undefined}
-          onDoubleClick={showTauriWinControls ? () => window.electronAPI?.windowToggleMaximize?.() : undefined}
           aria-hidden="true"
         />
         {showTauriWinControls && (
@@ -126,7 +150,7 @@ function AppContent() {
           </div>
         )}
         <SpatialBar />
-        <main className={`page-scroll ${isSpatialFocus ? 'focus-scroll' : ''}`}>
+        <main className={`page-scroll ${isSpatialFocus ? 'focus-scroll' : ''} ${isSettingsPage ? 'settings-scroll' : ''}`}>
           <div key={route.type} className="page-transition">
             <Suspense fallback={null}>
               {route.type === 'focus' && <FocusPage />}

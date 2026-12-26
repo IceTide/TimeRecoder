@@ -3664,7 +3664,7 @@ dependencies = [
 
 [[package]]
 name = "timerecoder"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -3675,7 +3675,9 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "webview2-com",
  "windows",
+ "windows-core",
  "windows-sys 0.59.0",
 ]
 

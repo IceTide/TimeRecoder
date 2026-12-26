@@ -12,7 +12,7 @@ export type AnalyticsTab = 'overview' | 'insights' | 'weekly' | 'client'
 
 export type ViewRoute =
   | { type: 'focus' }
-  | { type: 'schedule' }
+  | { type: 'schedule'; day?: number }
   | { type: 'todo' }
   | { type: 'analytics'; tab?: AnalyticsTab; clientProjectId?: number | 'all' }
   | { type: 'settings'; section?: SettingsSection }
@@ -72,6 +72,8 @@ export interface FocusAppUsage {
 export interface TimeEntry {
   id?: number
   taskId?: number
+  /** 并行专注关联的多个待办 ID（含主 taskId） */
+  taskIds?: number[]
   projectId?: number
   category: TimeCategory
   startAt: number
@@ -88,6 +90,8 @@ export interface TimeEntry {
 export interface FocusSession {
   id?: number
   taskId?: number
+  /** 并行专注关联的多个待办 ID（含主 taskId） */
+  taskIds?: number[]
   plannedMin: number
   startAt: number
   endAt?: number
@@ -156,6 +160,74 @@ export interface FloatingUpcomingEvent {
   projectId?: number
 }
 
+export interface FloatingHitRect {
+  x: number
+  y: number
+  width: number
+  height: number
+  radius?: number
+}
+
+export interface FloatingTodoItem {
+  id: number
+  title: string
+  priority: Priority
+  status: TaskStatus
+  projectId?: number
+  projectName?: string
+  projectColor?: string
+  estimatedMin?: number
+  dueDate?: number
+  isFocusing: boolean
+}
+
+export interface FloatingScheduleItem {
+  id: number
+  title: string
+  type: EventType
+  startAt: number
+  endAt: number
+  plannedMin: number
+  color: string
+  taskId?: number
+  projectId?: number
+  isLive: boolean
+  isPast: boolean
+}
+
+export interface FloatingCompletedPrompt {
+  sessionId: number
+  durationSec: number
+  status: 'completed' | 'aborted'
+  taskTitle?: string
+  taskCount: number
+  shortBreakMin: number
+  longBreakMin: number
+  recommendedBreak: 'short' | 'long'
+  completedAt: number
+}
+
+export interface FloatingEndingSoonPrompt {
+  sessionId: number
+  plannedMin: number
+  remainingSec: number
+  promptKey: string
+  label: string
+}
+
+export interface BreakCompletedPrompt {
+  breakKind: 'short' | 'long'
+  breakPlannedMin: number
+  completedAt: number
+  nextFocusMin: number
+  nextTaskId?: number
+  nextTaskIds?: number[]
+  nextTaskTitle?: string
+  nextTaskCount: number
+  nextProjectId?: number
+  nextCustomLabel?: string
+}
+
 export interface FloatingStatePayload {
   active: boolean
   paused: boolean
@@ -166,6 +238,8 @@ export interface FloatingStatePayload {
   theme: ThemeMode
   accent: AccentPreset
   glassOpacity?: number
+  floatingOpacity?: number
+  floatingScale?: number
   defaultMin: number
   projectName?: string
   projectColor?: string
@@ -175,9 +249,22 @@ export interface FloatingStatePayload {
   todaySessions: number
   overdueBreak: boolean
   upcomingEvent?: FloatingUpcomingEvent | null
+  completedPrompt?: FloatingCompletedPrompt | null
+  endingSoonPrompt?: FloatingEndingSoonPrompt | null
+  breakCompletedPrompt?: BreakCompletedPrompt | null
+  continuousMode?: boolean
   presets: number[]
   widgetStyle: FloatingWidgetStyle
   autoHideOnHover: boolean
+  locked?: boolean
+  showTodos?: boolean
+  todos?: FloatingTodoItem[]
+  totalTodoCount?: number
+  focusTaskId?: number | null
+  focusTaskIds?: number[]
+  showSchedule?: boolean
+  scheduleEvents?: FloatingScheduleItem[]
+  totalScheduleCount?: number
 }
 
 export interface MediaSessionOption {
@@ -217,17 +304,32 @@ export type MediaControlAction =
   | 'refresh'
 
 export type FloatingCommand =
-  | { type: 'start'; plannedMin?: number; taskId?: number; projectId?: number; label?: string; replaceActive?: boolean }
+  | { type: 'start'; plannedMin?: number; taskId?: number; taskIds?: number[]; projectId?: number; label?: string; replaceActive?: boolean }
+  | { type: 'toggle-focus-task'; taskId: number }
   | { type: 'start-break'; kind?: 'short' | 'long'; plannedMin?: number; replaceActive?: boolean }
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'extend'; minutes: number }
+  | { type: 'extend-break'; minutes: number }
   | { type: 'finish' }
   | { type: 'skip-break' }
+  | { type: 'dismiss-completed' }
+  | { type: 'dismiss-ending-soon'; promptKey?: string }
+  | { type: 'dismiss-break-completed' }
+  | { type: 'confirm-next-focus' }
+  | { type: 'set-continuous-mode'; enabled: boolean }
   | { type: 'show-main' }
   | { type: 'close-floating' }
   | { type: 'set-style'; style: FloatingWidgetStyle }
   | { type: 'set-auto-hide'; enabled: boolean }
+  | { type: 'set-locked'; enabled: boolean }
+  | { type: 'set-show-todos'; enabled: boolean }
+  | { type: 'set-show-schedule'; enabled: boolean }
+  | { type: 'set-floating-opacity'; opacity: number }
+  | { type: 'set-floating-scale'; scale: number }
+  | { type: 'complete-task'; taskId: number }
+  | { type: 'open-todos' }
+  | { type: 'open-schedule' }
   | { type: 'media-toggle' }
   | { type: 'media-prev' }
   | { type: 'media-next' }
@@ -240,6 +342,11 @@ export interface AppSettings {
   glassOpacity: number
   floatingWidgetStyle: FloatingWidgetStyle
   floatingAutoHide: boolean
+  floatingLocked: boolean
+  floatingShowTodos: boolean
+  floatingShowSchedule: boolean
+  floatingOpacity: number
+  floatingScale: number
   focusPresets: number[]
   shortBreakMin: number
   longBreakMin: number
@@ -249,7 +356,8 @@ export interface AppSettings {
   autoCompleteTaskOnFocus: boolean
   playCompletionSound: boolean
   autoStartBreak: boolean
-  autoPlayAmbientOnFocus: boolean
+  continuousMode: boolean
+  autoPauseMediaOnFocus: boolean
   autoShowFloatingOnFocus: boolean
   scheduleReminderEnabled: boolean
   autoStartScheduleFocus: boolean
@@ -283,6 +391,11 @@ export interface EngineSettingsPayload {
   glassOpacity: number
   floatingWidgetStyle: FloatingWidgetStyle
   floatingAutoHide: boolean
+  floatingLocked: boolean
+  floatingShowTodos: boolean
+  floatingShowSchedule: boolean
+  floatingOpacity: number
+  floatingScale: number
   focusPresets: number[]
   shortBreakMin: number
   longBreakMin: number
@@ -292,7 +405,8 @@ export interface EngineSettingsPayload {
   autoCompleteTaskOnFocus: boolean
   playCompletionSound: boolean
   autoStartBreak: boolean
-  autoPlayAmbientOnFocus: boolean
+  continuousMode: boolean
+  autoPauseMediaOnFocus: boolean
   autoShowFloatingOnFocus: boolean
   scheduleReminderEnabled: boolean
   autoStartScheduleFocus: boolean
@@ -308,7 +422,16 @@ export interface EngineSettingsPayload {
 
 export interface EngineContextPayload {
   settings: EngineSettingsPayload
-  tasks: { id: number; title: string; projectId?: number; status: TaskStatus }[]
+  tasks: {
+    id: number
+    title: string
+    projectId?: number
+    status: TaskStatus
+    priority?: Priority
+    estimatedMin?: number
+    dueDate?: number
+    createdAt?: number
+  }[]
   projects: { id: number; name: string; color: string }[]
   events: {
     id?: number
@@ -330,6 +453,7 @@ export interface EngineStartFocusOptions {
   mode?: FocusMode
   plannedMin?: number
   taskId?: number
+  taskIds?: number[]
   projectId?: number
   customLabel?: string
   replaceActive?: boolean
@@ -339,6 +463,7 @@ export interface EngineFocusSnapshot {
   sessionId: number
   mode: FocusMode
   taskId?: number
+  taskIds?: number[]
   projectId?: number
   customLabel?: string
   plannedMin: number
@@ -376,7 +501,9 @@ export interface EngineDueEventPrompt {
 export interface EngineCompletedBanner {
   sessionId: number
   taskId?: number
+  taskIds?: number[]
   taskTitle?: string
+  taskTitles?: string[]
   durationSec: number
   mode: FocusMode
   status: 'completed' | 'aborted'
@@ -391,6 +518,8 @@ export interface EngineSnapshot {
   autoCurrent: { app: string; title: string; category: TimeCategory; startAt: number } | null
   autoIdle: boolean
   completedBanner: EngineCompletedBanner | null
+  endingSoonPrompt?: FloatingEndingSoonPrompt | null
+  breakCompletedPrompt?: BreakCompletedPrompt | null
   focusGuardLastHit: string | null
   dueEventPrompt: EngineDueEventPrompt | null
   pendingAction?: string
@@ -408,8 +537,8 @@ export type EngineCommit =
       session: FocusSession
       entry?: TimeEntry
       completeTaskId?: number
+      completeTaskIds?: number[]
       playChime: boolean
-      stopAmbient: boolean
     }
   | {
       kind: 'auto_entry'
@@ -421,6 +550,17 @@ export type EngineCommit =
       seq: number
       floatingWidgetStyle?: FloatingWidgetStyle
       floatingAutoHide?: boolean
+      floatingLocked?: boolean
+      floatingShowTodos?: boolean
+      floatingShowSchedule?: boolean
+      floatingOpacity?: number
+      floatingScale?: number
+      continuousMode?: boolean
+    }
+  | {
+      kind: 'task_complete'
+      seq: number
+      taskId: number
     }
 
 export type EngineEvent =
@@ -430,6 +570,8 @@ export type EngineEvent =
   | { type: 'focus-guard-hit'; keyword: string }
   | { type: 'schedule-auto-started'; title: string; plannedMin: number }
   | { type: 'schedule-due'; prompt: EngineDueEventPrompt; canAct: boolean }
+  | { type: 'floating-lock-changed'; locked: boolean }
+  | { type: 'focus-ending-soon'; remainingSec: number; label: string }
 
 export interface StorageInfo {
   currentDir: string
@@ -478,6 +620,7 @@ declare global {
       sendFloatingCommand: (cmd: FloatingCommand) => void
       onFloatingState: (handler: (payload: FloatingStatePayload) => void) => () => void
       setFloatingIgnoreMouse: (ignore: boolean) => void
+      setFloatingHitRects?: (rects: FloatingHitRect[]) => void
       resizeFloatingWindow: (width: number, height: number) => Promise<'left' | 'right'>
       onFloatingHover: (handler: (hovered: boolean) => void) => () => void
       onFloatingAlign: (handler: (align: 'left' | 'right') => void) => () => void
@@ -512,11 +655,16 @@ declare global {
       engineResumeFocus?: () => Promise<EngineSnapshot>
       engineExtendFocus?: (extraMin: number) => Promise<EngineSnapshot>
       engineSetFocusNote?: (note: string) => Promise<EngineSnapshot>
+      engineSetFocusTasks?: (taskIds: number[]) => Promise<EngineSnapshot>
       engineFinishFocus?: (status: 'completed' | 'aborted') => Promise<EngineFinishResult>
       engineCancelFocus?: () => Promise<EngineSnapshot>
       engineStartBreak?: (kind: 'short' | 'long', plannedMin?: number) => Promise<EngineSnapshot>
+      engineExtendBreak?: (extraMin: number) => Promise<EngineSnapshot>
       engineSkipBreak?: () => Promise<EngineSnapshot>
       engineDismissBanner?: () => Promise<EngineSnapshot>
+      engineDismissEndingSoon?: (promptKey?: string) => Promise<EngineSnapshot>
+      engineDismissBreakCompleted?: () => Promise<EngineSnapshot>
+      engineConfirmNextFocus?: () => Promise<EngineSnapshot>
       engineSnoozeSchedule?: (key: string, minutes: number) => Promise<void>
       mediaGetState?: () => Promise<MediaStatePayload>
       mediaControl?: (action: MediaControlAction, appId?: string) => Promise<boolean>

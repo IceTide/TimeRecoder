@@ -1,4 +1,5 @@
-import type { CalendarEvent } from '../types'
+import { getLinkedTaskIds } from './focusTasks'
+import type { CalendarEvent, Task } from '../types'
 
 /**
  * 计算按日程开始专注的推荐时长（分钟）。
@@ -86,6 +87,34 @@ export function shouldAutoStartSchedule(
     !opts.hasActiveBreak &&
     !opts.isIdleAfk,
   )
+}
+
+/**
+ * 判断某条日程当前是否已经在执行中（正在专注其关联任务/同标题事项，或休息日程时已在休息中），
+ * 避免重复弹出「切换专注 / 休息」建议。
+ */
+export function isScheduleEventAlreadyActive(
+  ev: Pick<CalendarEvent, 'type' | 'title' | 'taskId'>,
+  activeFocus: { taskId?: number; taskIds?: readonly number[]; customLabel?: string } | null | undefined,
+  hasActiveBreak: boolean,
+  tasks: readonly Pick<Task, 'id' | 'title'>[] = [],
+): boolean {
+  if (ev.type === 'break') return hasActiveBreak
+  if (!activeFocus) return false
+  const focusIds = getLinkedTaskIds(activeFocus)
+  if (ev.taskId !== undefined && focusIds.includes(ev.taskId)) return true
+  const evTitle = ev.title.trim().toLowerCase()
+  if (!evTitle) return false
+  if (activeFocus.customLabel && activeFocus.customLabel.trim().toLowerCase() === evTitle) {
+    return true
+  }
+  if (focusIds.length > 0 && tasks.length > 0) {
+    for (const id of focusIds) {
+      const t = tasks.find((x) => x.id === id)
+      if (t && t.title.trim().toLowerCase() === evTitle) return true
+    }
+  }
+  return false
 }
 
 /**

@@ -25,7 +25,7 @@ mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
-    use tauri::{AppHandle, Emitter};
+    use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
     use windows_sys::Win32::Foundation::{CloseHandle, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::RemoteDesktop::{
@@ -36,20 +36,23 @@ mod imp {
         GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON, VK_RBUTTON,
+    };
     use windows_sys::Win32::UI::Shell::{
         DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW, GetClassLongPtrW,
         GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowTextW,
-        GetWindowThreadProcessId, IsWindow, KillTimer, RegisterClassW, SetClassLongPtrW, SetTimer,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
-        GCL_STYLE, GWL_STYLE, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
-        SIZE_MAXIMIZED, SIZE_MINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVE, WM_MOVING,
-        WM_NCDESTROY, WM_POWERBROADCAST, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
-        WS_CLIPCHILDREN, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+        GetWindowThreadProcessId, IsWindow, KillTimer, PostMessageW, RegisterClassW,
+        SetClassLongPtrW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        TranslateMessage, CS_HREDRAW, CS_VREDRAW, GCL_STYLE, GWL_STYLE, HWND_MESSAGE, MSG,
+        PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, SIZE_MAXIMIZED, SIZE_MINIMIZED, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_APP,
+        WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVE, WM_MOVING, WM_NCDESTROY, WM_POWERBROADCAST,
+        WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_CLIPCHILDREN, WTS_SESSION_LOCK,
+        WTS_SESSION_UNLOCK,
     };
 
     static POWER_APP: OnceLock<AppHandle> = OnceLock::new();
@@ -122,6 +125,13 @@ mod imp {
             } else {
                 None
             }
+        }
+    }
+
+    pub fn is_mouse_button_down() -> bool {
+        unsafe {
+            (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0
+                || (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000) != 0
         }
     }
 
@@ -199,9 +209,30 @@ mod imp {
         }
     }
 
+    pub fn disable_webview2_non_client_regions(win: &WebviewWindow) {
+        let _ = win.with_webview(|wv| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings9;
+            use windows_core::Interface;
+            if let Ok(core) = wv.controller().CoreWebView2() {
+                if let Ok(settings) = core.Settings() {
+                    if let Ok(settings9) = settings.cast::<ICoreWebView2Settings9>() {
+                        let _ = settings9.SetIsNonClientRegionSupportEnabled(false);
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn sync_webview_visibility(win: &WebviewWindow, visible: bool) {
+        let _ = win.with_webview(move |wv| unsafe {
+            let _ = wv.controller().SetIsVisible(visible);
+        });
+    }
+
     const RESIZE_SUBCLASS_ID: usize = 0x5452_5253;
     const RESIZE_COALESCE_TIMER_ID: usize = 0x5452_5254;
     const MOVE_COALESCE_TIMER_ID: usize = 0x5452_5255;
+    const WM_APP_SYNC_MAIN_VIS: u32 = WM_APP + 0x54;
 
     static FLOATING_IN_SIZE_MOVE: AtomicBool = AtomicBool::new(false);
 
@@ -292,6 +323,16 @@ mod imp {
                 }
             }
             WM_SIZE => {
+                let prev_wp = (*st).last_wparam;
+                let vis_transition = if !(*st).is_floating {
+                    super::compute_minimized_visibility_transition(
+                        prev_wp,
+                        wparam,
+                        SIZE_MINIMIZED as usize,
+                    )
+                } else {
+                    None
+                };
                 if wparam == SIZE_MINIMIZED as usize {
                     if (*st).size_timer_armed {
                         KillTimer(hwnd, RESIZE_COALESCE_TIMER_ID);
@@ -299,7 +340,13 @@ mod imp {
                     }
                     (*st).pending_size = None;
                     (*st).last_wparam = wparam;
+                    if vis_transition == Some(false) {
+                        PostMessageW(hwnd, WM_APP_SYNC_MAIN_VIS, 0, 0);
+                    }
                     return DefSubclassProc(hwnd, msg, wparam, lparam);
+                }
+                if vis_transition == Some(true) {
+                    PostMessageW(hwnd, WM_APP_SYNC_MAIN_VIS, 1, 0);
                 }
                 if (*st).forwarding {
                     (*st).pending_size = Some((wparam, lparam));
@@ -309,7 +356,6 @@ mod imp {
                     }
                     return 0;
                 }
-                let prev_wp = (*st).last_wparam;
                 (*st).last_wparam = wparam;
                 let is_state_change = wparam == SIZE_MAXIMIZED as usize
                     || prev_wp == SIZE_MAXIMIZED as usize
@@ -394,6 +440,19 @@ mod imp {
                 if let Some((wp, lp)) = (*st).pending_move.take() {
                     (*st).last_move_at = Some(Instant::now());
                     let _ = DefSubclassProc(hwnd, WM_MOVE, wp, lp);
+                }
+                0
+            }
+            WM_APP_SYNC_MAIN_VIS => {
+                if !(*st).is_floating {
+                    let app_clone = (*st).app.clone();
+                    if let Some(win) = app_clone.get_webview_window("main") {
+                        let is_min = win.is_minimized().unwrap_or(false);
+                        let is_vis = win.is_visible().unwrap_or(true);
+                        let should_render = is_vis && !is_min;
+                        sync_webview_visibility(&win, should_render);
+                        let _ = app_clone.emit_to("main", "window-visibility", should_render);
+                    }
                 }
                 0
             }
@@ -613,7 +672,7 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::ActiveWindowInfo;
-    use tauri::AppHandle;
+    use tauri::{AppHandle, WebviewWindow};
 
     pub fn get_active_window_info() -> ActiveWindowInfo {
         ActiveWindowInfo::default()
@@ -623,11 +682,19 @@ mod imp {
         None
     }
 
+    pub fn is_mouse_button_down() -> bool {
+        false
+    }
+
     pub fn show_window_no_activate(_hwnd: isize) {}
 
     pub fn enable_flicker_free_resize(_hwnd: isize) {}
 
     pub fn set_window_bounds_atomic(_hwnd: isize, _x: i32, _y: i32, _width: i32, _height: i32) {}
+
+    pub fn disable_webview2_non_client_regions(_win: &WebviewWindow) {}
+
+    pub fn sync_webview_visibility(_win: &WebviewWindow, _visible: bool) {}
 
     pub fn install_smooth_resize_subclass(_hwnd: isize, _app: AppHandle, _is_floating: bool) {}
 
@@ -638,8 +705,72 @@ mod imp {
     pub fn spawn_power_listener(_app: AppHandle) {}
 }
 
+pub fn compute_minimized_visibility_transition(
+    prev_wparam: usize,
+    next_wparam: usize,
+    size_minimized: usize,
+) -> Option<bool> {
+    if prev_wparam != size_minimized && next_wparam == size_minimized {
+        Some(false)
+    } else if prev_wparam == size_minimized && next_wparam != size_minimized {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 pub use imp::{
-    enable_flicker_free_resize, get_active_window_info, get_cursor_pos,
-    install_smooth_resize_subclass, is_floating_in_size_move, set_window_bounds_atomic,
-    show_window_no_activate, spawn_power_listener,
+    disable_webview2_non_client_regions, enable_flicker_free_resize, get_active_window_info,
+    get_cursor_pos, install_smooth_resize_subclass, is_floating_in_size_move, is_mouse_button_down,
+    set_window_bounds_atomic, show_window_no_activate, spawn_power_listener,
+    sync_webview_visibility,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimized_visibility_transition_detects_minimize_and_restore_only() {
+        const RESTORED: usize = 0;
+        const MINIMIZED: usize = 1;
+        const MAXIMIZED: usize = 2;
+
+        // Entering minimized -> hide WebView2
+        assert_eq!(
+            compute_minimized_visibility_transition(RESTORED, MINIMIZED, MINIMIZED),
+            Some(false)
+        );
+        assert_eq!(
+            compute_minimized_visibility_transition(MAXIMIZED, MINIMIZED, MINIMIZED),
+            Some(false)
+        );
+        // Staying minimized -> no duplicate event
+        assert_eq!(
+            compute_minimized_visibility_transition(MINIMIZED, MINIMIZED, MINIMIZED),
+            None
+        );
+        // Leaving minimized -> restore WebView2 visibility
+        assert_eq!(
+            compute_minimized_visibility_transition(MINIMIZED, RESTORED, MINIMIZED),
+            Some(true)
+        );
+        assert_eq!(
+            compute_minimized_visibility_transition(MINIMIZED, MAXIMIZED, MINIMIZED),
+            Some(true)
+        );
+        // Normal resize / maximize / restore between visible states -> no visibility toggle
+        assert_eq!(
+            compute_minimized_visibility_transition(RESTORED, RESTORED, MINIMIZED),
+            None
+        );
+        assert_eq!(
+            compute_minimized_visibility_transition(RESTORED, MAXIMIZED, MINIMIZED),
+            None
+        );
+        assert_eq!(
+            compute_minimized_visibility_transition(MAXIMIZED, RESTORED, MINIMIZED),
+            None
+        );
+    }
+}

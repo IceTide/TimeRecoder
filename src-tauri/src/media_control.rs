@@ -78,8 +78,7 @@ enum MediaCmd {
         action: String,
         app_id: Option<String>,
     },
-    AutoPlayForFocus,
-    AutoPauseIfStartedByFocus,
+    AutoPauseForFocus,
 }
 
 pub struct MediaControlHandle {
@@ -129,12 +128,8 @@ pub fn dispatch_action(app: &AppHandle, action: &str, app_id: Option<String>) ->
     }
 }
 
-pub fn auto_play_for_focus(app: &AppHandle) {
-    let _ = send_cmd(app, MediaCmd::AutoPlayForFocus);
-}
-
-pub fn auto_pause_if_started_by_focus(app: &AppHandle) {
-    let _ = send_cmd(app, MediaCmd::AutoPauseIfStartedByFocus);
+pub fn auto_pause_for_focus(app: &AppHandle) {
+    let _ = send_cmd(app, MediaCmd::AutoPauseForFocus);
 }
 
 pub fn wake(app: &AppHandle) {
@@ -426,6 +421,20 @@ pub fn evaluate_wasapi_playing(
         None => true,
         Some(_) => ms_since_last_sound.is_some_and(|ms| ms < WASAPI_SILENCE_GRACE_MS),
     }
+}
+
+/// 规划开始专注时需要自动暂停的媒体目标：仅选中当前正在播放的 SMTC 会话与酷狗兜底会话。
+pub fn plan_auto_pause_targets(
+    smtc_playing: &[bool],
+    kugou_playing: Option<bool>,
+) -> (Vec<usize>, bool) {
+    let smtc_indices = smtc_playing
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, playing)| (*playing).then_some(idx))
+        .collect();
+    let pause_kugou = kugou_playing == Some(true);
+    (smtc_indices, pause_kugou)
 }
 
 // =========================================================================
@@ -1318,7 +1327,6 @@ mod win_worker {
         let mut preferred_app_id: Option<String> = None;
         let mut thumb_cache = ThumbnailCache::new();
         let mut last_kugou_sound_at: Option<Instant> = None;
-        let mut auto_resumed_by_focus = false;
         let mut pending_refreshes: Vec<Instant> = Vec::new();
 
         let (initial, _) = query_state(
@@ -1352,7 +1360,6 @@ mod win_worker {
             let mut need_refresh = false;
             let mut force_emit = false;
             let mut actions: Vec<(String, Option<String>)> = Vec::new();
-            let mut auto_play_req = false;
             let mut auto_pause_req = false;
 
             let mut consume = |m: MediaCmd| match m {
@@ -1366,10 +1373,7 @@ mod win_worker {
                 MediaCmd::Action { action, app_id } => {
                     actions.push((action, app_id));
                 }
-                MediaCmd::AutoPlayForFocus => {
-                    auto_play_req = true;
-                }
-                MediaCmd::AutoPauseIfStartedByFocus => {
+                MediaCmd::AutoPauseForFocus => {
                     auto_pause_req = true;
                 }
             };
@@ -1389,7 +1393,7 @@ mod win_worker {
                 need_refresh = true;
             }
 
-            if !actions.is_empty() || auto_play_req || auto_pause_req {
+            if !actions.is_empty() || auto_pause_req {
                 for (action, app_id) in actions {
                     if action == "select-session" {
                         preferred_app_id = app_id.filter(|s| !s.trim().is_empty());
@@ -1410,7 +1414,7 @@ mod win_worker {
                             &tx_events,
                         );
                         if let Some(target) = target_opt {
-                            let ok = match target {
+                            let _ = match target {
                                 ActiveTarget::Smtc(session) => {
                                     execute_playback_action(&session, &action, cur.playing)
                                 }
@@ -1422,9 +1426,6 @@ mod win_worker {
                                     res
                                 }
                             };
-                            if ok && action == "pause" {
-                                auto_resumed_by_focus = false;
-                            }
                             schedule_follow_up_refresh(&mut pending_refreshes);
                         }
                         need_refresh = true;
@@ -1432,61 +1433,39 @@ mod win_worker {
                     }
                 }
 
-                if auto_play_req {
-                    let (cur, target_opt) = query_state(
-                        &mut manager,
-                        &mut sub,
-                        &mut preferred_app_id,
-                        &mut thumb_cache,
-                        &mut last_kugou_sound_at,
-                        &tx_events,
+                if auto_pause_req {
+                    let smtc_sessions = match ensure_manager(&mut manager, &tx_events) {
+                        Some(mgr) => list_sessions(&mgr),
+                        None => Vec::new(),
+                    };
+                    let kugou = detect_kugou_fallback(&smtc_sessions, &mut last_kugou_sound_at);
+                    let smtc_playing: Vec<bool> = smtc_sessions
+                        .iter()
+                        .map(|(_, s)| status_info(s).1)
+                        .collect();
+                    let (smtc_indices, pause_kugou) = plan_auto_pause_targets(
+                        &smtc_playing,
+                        kugou.as_ref().map(|kg| kg.playing),
                     );
-                    if let Some(target) = target_opt {
-                        if !cur.playing {
-                            let ok = match target {
-                                ActiveTarget::Smtc(session) => {
-                                    execute_playback_action(&session, "play", false)
-                                }
-                                ActiveTarget::Kugou(hwnd) => {
-                                    execute_kugou_action(hwnd, "play", false)
-                                }
-                            };
-                            auto_resumed_by_focus = ok;
-                            if ok {
-                                schedule_follow_up_refresh(&mut pending_refreshes);
+                    let mut paused_any = false;
+                    for idx in smtc_indices {
+                        if let Some((_, session)) = smtc_sessions.get(idx) {
+                            if execute_playback_action(session, "pause", true) {
+                                paused_any = true;
                             }
-                        } else {
-                            auto_resumed_by_focus = false;
                         }
-                    } else {
-                        auto_resumed_by_focus = false;
                     }
-                    need_refresh = true;
-                }
-
-                if auto_pause_req && auto_resumed_by_focus {
-                    auto_resumed_by_focus = false;
-                    let (cur, target_opt) = query_state(
-                        &mut manager,
-                        &mut sub,
-                        &mut preferred_app_id,
-                        &mut thumb_cache,
-                        &mut last_kugou_sound_at,
-                        &tx_events,
-                    );
-                    if let Some(target) = target_opt {
-                        if cur.playing {
-                            match target {
-                                ActiveTarget::Smtc(session) => {
-                                    let _ = execute_playback_action(&session, "pause", true);
-                                }
-                                ActiveTarget::Kugou(hwnd) => {
-                                    let _ = execute_kugou_action(hwnd, "pause", true);
-                                    last_kugou_sound_at = None;
-                                }
+                    if pause_kugou {
+                        if let Some(kg) = kugou.as_ref() {
+                            if execute_kugou_action(kg.hwnd, "pause", true) {
+                                last_kugou_sound_at = None;
+                                paused_any = true;
                             }
-                            schedule_follow_up_refresh(&mut pending_refreshes);
                         }
+                    }
+                    if paused_any {
+                        schedule_follow_up_refresh(&mut pending_refreshes);
+                        force_emit = true;
                     }
                     need_refresh = true;
                 }
@@ -1652,6 +1631,27 @@ mod tests {
     #[test]
     fn maps_legacy_kugou_id() {
         assert_eq!(format_source_app_name(KUGOU_FALLBACK_ID), "酷狗音乐");
+    }
+
+    #[test]
+    fn plans_auto_pause_only_for_currently_playing_targets() {
+        assert_eq!(plan_auto_pause_targets(&[], None), (Vec::<usize>::new(), false));
+        assert_eq!(
+            plan_auto_pause_targets(&[false, false], Some(false)),
+            (Vec::<usize>::new(), false)
+        );
+        assert_eq!(
+            plan_auto_pause_targets(&[false, true, false], Some(false)),
+            (vec![1], false)
+        );
+        assert_eq!(
+            plan_auto_pause_targets(&[true, false, true], Some(true)),
+            (vec![0, 2], true)
+        );
+        assert_eq!(
+            plan_auto_pause_targets(&[], Some(true)),
+            (Vec::<usize>::new(), true)
+        );
     }
 
     #[cfg(windows)]

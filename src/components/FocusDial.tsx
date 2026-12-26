@@ -146,8 +146,8 @@ export default function FocusDial({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
     const colors = isLight
-      ? { platinum: '99, 99, 102', ice: '63, 111, 162', gold: '154, 120, 70' }
-      : { platinum: '212, 212, 216', ice: '116, 161, 206', gold: '194, 164, 120' }
+      ? { platinum: '99, 99, 102', ice: isBreak ? '58, 125, 84' : '63, 111, 162', gold: '154, 120, 70' }
+      : { platinum: '212, 212, 216', ice: isBreak ? '88, 168, 115' : '116, 161, 206', gold: '194, 164, 120' }
 
     const tones: OrbitDust['tone'][] = ['platinum', 'ice', 'platinum', 'gold']
     const particles: OrbitDust[] = Array.from({ length: 28 }, (_, i) => ({
@@ -228,7 +228,7 @@ export default function FocusDial({
       stage.removeEventListener('pointermove', onMove)
       stage.removeEventListener('pointerleave', onLeave)
     }
-  }, [size, outerRimR, isLight, enableParticles, windowVisible, windowFocused])
+  }, [size, outerRimR, isLight, isBreak, enableParticles, windowVisible, windowFocused])
 
   const filledTicks = Math.floor((clampedPct / 100) * TICKS)
   const progD = isActiveArc ? arcPath(cx, cy, ringR, START_DEG, endDeg) : ''

@@ -1,37 +1,40 @@
 import { useMemo, useState } from 'react'
-import { isToday, startOfDay } from 'date-fns'
+import { format, isToday, startOfDay } from 'date-fns'
 import {
-  ArrowLeft, ArrowRight, CalendarPlus, Check, Columns3, List,
+  ArrowLeft, ArrowRight, Calendar, CalendarPlus, Check, Columns3, List,
   ListTodo, Play, Plus, Search, Trash2, X,
 } from 'lucide-react'
-import Drawer from '../components/Drawer'
 import EmptyState from '../components/EmptyState'
+import TaskEditorDrawer, { createEmptyTask } from '../components/TaskEditorDrawer'
+import TaskScheduleModal from '../components/TaskScheduleModal'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import {
-  extractPreviewTokens, matchProjectByName, newSubtaskId, parseTaskInput, RECURRENCE_LABEL,
+  extractPreviewTokens, matchProjectByName, parseTaskInput, RECURRENCE_LABEL,
 } from '../domain/taskInput'
-import { CATEGORY_LABEL, PRIORITY_LABEL, fmtDate, fmtDurationShort, fmtTime } from '../domain/time'
-import type { Priority, Recurrence, Subtask, Task, TaskStatus } from '../types'
+import {
+  clampTaskDurationMin,
+  findConflictingEvents,
+  findRecommendedSlot,
+  getTaskScheduleInfo,
+  hasExplicitTime,
+  type TaskScheduleInfo,
+} from '../domain/taskScheduling'
+import { getLinkedTaskIds, recordIncludesTask } from '../domain/focusTasks'
+import { PRIORITY_LABEL, fmtDate, fmtDurationShort, fmtTime } from '../domain/time'
+import type { CalendarEvent, Task, TaskStatus } from '../types'
 
 type FilterKey = 'all' | 'today' | TaskStatus
 type SortKey = 'priority' | 'due' | 'newest' | 'estimate'
 
-const emptyTask = (): Task => ({
-  title: '',
-  priority: 'medium',
-  status: 'todo',
-  tags: [],
-  subtasks: [],
-  recurrence: 'none',
-  createdAt: Date.now(),
-})
+const emptyTask = (): Task => createEmptyTask()
 
 export default function TodoPage() {
   const tasks = useStore((s) => s.tasks)
   const projects = useStore((s) => s.projects)
   const entries = useStore((s) => s.entries)
+  const events = useStore((s) => s.events)
   const focus = useStore((s) => s.focus)
   const defaultMin = useStore((s) => s.settings.focusPresets[0] || 25)
   const addTask = useStore((s) => s.addTask)
@@ -41,6 +44,7 @@ export default function TodoPage() {
   const restoreTask = useStore((s) => s.restoreTask)
   const addEvent = useStore((s) => s.addEvent)
   const startFocus = useStore((s) => s.startFocus)
+  const toggleFocusTask = useStore((s) => s.toggleFocusTask)
   const navigate = useUIStore((s) => s.navigate)
 
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list')
@@ -50,16 +54,31 @@ export default function TodoPage() {
   const [sortBy, setSortBy] = useState<SortKey>('priority')
   const [query, setQuery] = useState('')
   const [quick, setQuick] = useState('')
+  const [quickSyncOverride, setQuickSyncOverride] = useState<boolean | null>(null)
   const [editing, setEditing] = useState<Task | null>(null)
-  const [newSubText, setNewSubText] = useState('')
-  const [newTagText, setNewTagText] = useState('')
+  const [scheduling, setScheduling] = useState<{ task: Task; existingEvent: CalendarEvent | null } | null>(null)
 
   const allTags = useMemo(
     () => Array.from(new Set(tasks.flatMap((t) => t.tags ?? []))).sort(),
     [tasks],
   )
+  const parsedQuick = useMemo(() => parseTaskInput(quick), [quick])
   const previewTokens = useMemo(() => extractPreviewTokens(quick, projects), [quick, projects])
+  const quickHasTime = hasExplicitTime(parsedQuick.dueDate)
+  const quickHasDate = Boolean(parsedQuick.dueDate)
+  const willSyncQuickToSchedule = quickSyncOverride ?? quickHasTime
   const todayStart = startOfDay(Date.now()).getTime()
+
+  const taskScheduleMap = useMemo(() => {
+    const now = Date.now()
+    const map = new Map<number, TaskScheduleInfo>()
+    for (const t of tasks) {
+      if (typeof t.id === 'number') {
+        map.set(t.id, getTaskScheduleInfo(t.id, events, now))
+      }
+    }
+    return map
+  }, [tasks, events])
 
   const filtered = useMemo(() => {
     const rank = { high: 0, medium: 1, low: 2 }
@@ -84,13 +103,15 @@ export default function TodoPage() {
   }, [tasks, viewMode, filter, projectFilter, tagFilter, query, sortBy])
 
   const taskTimeSec = (id?: number) =>
-    id === undefined ? 0 : entries.filter((e) => e.taskId === id).reduce((s, e) => s + e.durationSec, 0)
+    id === undefined ? 0 : entries.filter((e) => recordIncludesTask(e, id)).reduce((s, e) => s + e.durationSec, 0)
+
+  const activeFocusTaskIds = useMemo(() => new Set(getLinkedTaskIds(focus)), [focus])
 
   const quickAdd = async () => {
     if (!quick.trim()) return
     const parsed = parseTaskInput(quick)
     const proj = matchProjectByName(projects, parsed.projectName)
-    await addTask({
+    const taskId = await addTask({
       title: parsed.title,
       projectId: proj?.id,
       priority: parsed.priority ?? 'medium',
@@ -102,7 +123,46 @@ export default function TodoPage() {
       subtasks: [],
       createdAt: Date.now(),
     })
+
+    const shouldSchedule = quickSyncOverride ?? hasExplicitTime(parsed.dueDate)
     setQuick('')
+    setQuickSyncOverride(null)
+
+    if (shouldSchedule) {
+      const durMin = clampTaskDurationMin(parsed.estimatedMin, 60)
+      const explicitTime = hasExplicitTime(parsed.dueDate)
+      let startAt: number
+      let endAt: number
+      let conflictNote = ''
+      if (explicitTime && parsed.dueDate !== undefined) {
+        startAt = parsed.dueDate
+        endAt = startAt + durMin * 60_000
+        if (findConflictingEvents(events, startAt, endAt).length > 0) {
+          conflictNote = '（与已有日程重叠）'
+        }
+      } else {
+        const targetDay = parsed.dueDate !== undefined ? startOfDay(parsed.dueDate).getTime() : todayStart
+        const rec = findRecommendedSlot(events, targetDay, durMin)
+        startAt = rec.startAt
+        endAt = rec.endAt
+        if (rec.hasConflict) conflictNote = '（时段较满，可微调）'
+      }
+      await addEvent({
+        title: parsed.title,
+        type: 'task',
+        taskId,
+        projectId: proj?.id,
+        startAt,
+        endAt,
+      })
+      const targetDayStart = startOfDay(startAt).getTime()
+      showToast(`已添加「${parsed.title}」并排入 ${format(startAt, 'M/d HH:mm')}${conflictNote}`, {
+        variant: 'success',
+        action: { label: '去日程', onClick: () => navigate({ type: 'schedule', day: targetDayStart }) },
+      })
+      return
+    }
+
     showToast(`已添加「${parsed.title}」`, { variant: 'success' })
   }
 
@@ -133,8 +193,17 @@ export default function TodoPage() {
 
   const beginFocus = async (t: Task) => {
     if (focus) {
+      if (t.id !== undefined && !activeFocusTaskIds.has(t.id)) {
+        toggleFocusTask(t.id)
+        if (t.status === 'todo') await updateTask(t.id, { status: 'doing' })
+        showToast(`已将「${t.title}」加入本轮并行专注`, {
+          variant: 'success',
+          action: { label: '去专注页', onClick: () => navigate({ type: 'focus' }) },
+        })
+        return
+      }
       navigate({ type: 'focus' })
-      showToast('当前已有进行中的专注', { variant: 'warning' })
+      showToast('该任务已在本轮专注中', { variant: 'info' })
       return
     }
     await startFocus({ mode: 'countdown', plannedMin: t.estimatedMin || defaultMin, taskId: t.id })
@@ -143,60 +212,14 @@ export default function TodoPage() {
     showToast(`已开始专注「${t.title}」`, { variant: 'success' })
   }
 
-  const scheduleToday = async (t: Task) => {
-    const start = Math.max(Date.now(), todayStart + 9 * 3600_000)
-    const rounded = Math.ceil(start / (30 * 60_000)) * 30 * 60_000
-    const durMin = Math.max(15, Math.min(180, t.estimatedMin || 60))
-    await addEvent({
-      title: t.title,
-      type: 'task',
-      taskId: t.id,
-      projectId: t.projectId,
-      startAt: rounded,
-      endAt: rounded + durMin * 60_000,
-    })
-    showToast(`已安排到今日 ${fmtTime(rounded)}`, {
-      variant: 'success',
-      action: { label: '去日程', onClick: () => navigate({ type: 'schedule' }) },
-    })
-  }
-
-  const saveEditing = async () => {
-    if (!editing || !editing.title.trim()) {
-      showToast('请填写任务标题', { variant: 'warning' })
-      return
-    }
-    const clean: Task = {
-      ...editing,
-      title: editing.title.trim(),
-      subtasks: (editing.subtasks ?? []).filter((s) => s.title.trim()),
-    }
-    if (editing.id) {
-      const prev = tasks.find((t) => t.id === editing.id)
-      if (clean.status === 'done' && prev?.status !== 'done') {
-        await updateTask(editing.id, { ...clean, status: prev?.status ?? 'todo' })
-        await completeTask(editing.id)
-      } else {
-        await updateTask(editing.id, clean)
-      }
-      showToast('任务已更新', { variant: 'success' })
-    } else {
-      await addTask({ ...clean, createdAt: Date.now() })
-      showToast('任务已创建', { variant: 'success' })
-    }
-    setEditing(null)
+  const openScheduleModal = (t: Task) => {
+    const info = t.id !== undefined ? taskScheduleMap.get(t.id) : undefined
+    setScheduling({ task: t, existingEvent: info?.nextEvent ?? null })
   }
 
   const openEditor = (t: Task) => {
     setEditing({ ...t, subtasks: [...(t.subtasks ?? [])], tags: [...(t.tags ?? [])] })
-    setNewSubText('')
-    setNewTagText('')
   }
-
-  const editHistory = useMemo(
-    () => (editing?.id ? entries.filter((e) => e.taskId === editing.id).sort((a, b) => b.startAt - a.startAt) : []),
-    [editing?.id, entries],
-  )
 
   return (
     <div className="page-container">
@@ -296,18 +319,33 @@ export default function TodoPage() {
             className="quick-add-input"
             placeholder="快速添加：明天 15:00 完成评审 !高 @产品研发 #核心 预计60分 每周"
             value={quick}
-            onChange={(e) => setQuick(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value
+              setQuick(v)
+              if (!v.trim()) setQuickSyncOverride(null)
+            }}
             onKeyDown={(e) => { if (e.key === 'Enter') void quickAdd() }}
           />
           <button className="btn sm" disabled={!quick.trim()} onClick={() => void quickAdd()}>
             添加
           </button>
         </div>
-        {previewTokens.length > 0 && (
+        {(previewTokens.length > 0 || quick.trim().length > 0) && (
           <div className="preview-tokens">
             {previewTokens.map((tok, i) => (
               <span key={i} className="badge preview-chip">{tok.label}</span>
             ))}
+            {(quickHasDate || quickHasTime || quickSyncOverride !== null) && (
+              <button
+                type="button"
+                className={`badge preview-chip actionable ${willSyncQuickToSchedule ? 'active' : ''}`}
+                title={willSyncQuickToSchedule ? '创建任务时自动加入日程时间轴（点击关闭）' : '点击以在创建任务时顺便安排进日程'}
+                onClick={() => setQuickSyncOverride(!willSyncQuickToSchedule)}
+              >
+                <Calendar size={11} />
+                {willSyncQuickToSchedule ? '同时加入日程' : '+ 加入日程'}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -329,6 +367,9 @@ export default function TodoPage() {
               const overdue = t.status !== 'done' && !!t.dueDate && t.dueDate < todayStart
               const dueToday = t.status !== 'done' && !!t.dueDate && isToday(t.dueDate)
               const doneSubs = t.subtasks?.filter((s) => s.done).length ?? 0
+              const sched = t.id !== undefined ? taskScheduleMap.get(t.id) : undefined
+              const nextEv = t.status !== 'done' ? sched?.nextEvent ?? null : null
+              const dueHasTime = hasExplicitTime(t.dueDate)
 
               return (
                 <div className={`todo-row prio-edge-${t.priority} ${t.status === 'done' ? 'done' : ''}`} key={t.id}>
@@ -354,8 +395,23 @@ export default function TodoPage() {
                       )}
                       {t.dueDate && (
                         <span className={`meta-inline tabular ${overdue ? 'overdue' : dueToday ? 'today' : ''}`}>
-                          {overdue ? '已逾期 · ' : dueToday ? '今日 ' : ''}{fmtDate(t.dueDate, 'M/d')}
+                          {overdue ? '已逾期 · ' : dueToday ? '今日 ' : ''}
+                          {fmtDate(t.dueDate, dueHasTime ? 'M/d HH:mm' : 'M/d')}
                         </span>
+                      )}
+                      {nextEv && (
+                        <button
+                          type="button"
+                          className="meta-inline scheduled tabular"
+                          title="已安排到日程（点击调整时段）"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            openScheduleModal(t)
+                          }}
+                        >
+                          <Calendar size={11} />
+                          已排 {isToday(nextEv.startAt) ? fmtTime(nextEv.startAt) : format(nextEv.startAt, 'M/d HH:mm')}
+                        </button>
                       )}
                       {t.recurrence && t.recurrence !== 'none' && (
                         <span className="meta-inline muted">{RECURRENCE_LABEL[t.recurrence]}</span>
@@ -417,10 +473,22 @@ export default function TodoPage() {
                   <div className="todo-actions">
                     {t.status !== 'done' && (
                       <>
-                        <button className="icon-btn sm" title="立即专注该任务" onClick={() => void beginFocus(t)}>
-                          <Play size={14} />
+                        <button
+                          className={`icon-btn sm ${t.id !== undefined && activeFocusTaskIds.has(t.id) ? 'scheduled-active' : ''}`}
+                          title={
+                            focus
+                              ? (t.id !== undefined && activeFocusTaskIds.has(t.id) ? '正在本轮专注中，点击查看' : '加入当前并行专注')
+                              : '立即专注该任务'
+                          }
+                          onClick={() => void beginFocus(t)}
+                        >
+                          {focus && (t.id === undefined || !activeFocusTaskIds.has(t.id)) ? <Plus size={14} /> : <Play size={14} />}
                         </button>
-                        <button className="icon-btn sm" title="安排到今日日程" onClick={() => void scheduleToday(t)}>
+                        <button
+                          className={`icon-btn sm ${nextEv ? 'scheduled-active' : ''}`}
+                          title={nextEv ? `已排程于 ${format(nextEv.startAt, 'M/d HH:mm')}，点击调整` : '安排到日程'}
+                          onClick={() => openScheduleModal(t)}
+                        >
                           <CalendarPlus size={14} />
                         </button>
                       </>
@@ -451,6 +519,7 @@ export default function TodoPage() {
                 ) : (
                   colTasks.map((t) => {
                     const proj = t.projectId !== undefined ? projects.find((p) => p.id === t.projectId) : undefined
+                    const nextEv = col !== 'done' && t.id !== undefined ? taskScheduleMap.get(t.id)?.nextEvent ?? null : null
                     return (
                       <div className="kanban-card" key={t.id} onClick={() => openEditor(t)}>
                         <div style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-strong)' }}>{t.title}</div>
@@ -463,6 +532,12 @@ export default function TodoPage() {
                             </span>
                           )}
                           {t.estimatedMin && <span className="badge tabular">{t.estimatedMin}m</span>}
+                          {nextEv && (
+                            <span className="badge accent tabular">
+                              <Calendar size={10} />
+                              {isToday(nextEv.startAt) ? fmtTime(nextEv.startAt) : format(nextEv.startAt, 'M/d HH:mm')}
+                            </span>
+                          )}
                         </div>
                         <div className="kanban-card-actions" onClick={(e) => e.stopPropagation()}>
                           <div style={{ display: 'flex', gap: 2 }}>
@@ -488,9 +563,18 @@ export default function TodoPage() {
                             )}
                           </div>
                           {col !== 'done' && (
-                            <button className="icon-btn sm" title="开始专注" onClick={() => void beginFocus(t)}>
-                              <Play size={13} />
-                            </button>
+                            <div style={{ display: 'flex', gap: 2 }}>
+                              <button
+                                className={`icon-btn sm ${nextEv ? 'scheduled-active' : ''}`}
+                                title={nextEv ? '调整日程排期' : '安排到日程'}
+                                onClick={() => openScheduleModal(t)}
+                              >
+                                <CalendarPlus size={13} />
+                              </button>
+                              <button className="icon-btn sm" title="开始专注" onClick={() => void beginFocus(t)}>
+                                <Play size={13} />
+                              </button>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -504,232 +588,18 @@ export default function TodoPage() {
       )}
 
       {/* 右侧详情抽屉 */}
-      {editing && (
-        <Drawer
-          title={editing.id ? '任务详情' : '新建任务'}
-          onClose={() => setEditing(null)}
-          footer={
-            <>
-              <div>
-                {editing.id && (
-                  <button className="btn danger" onClick={() => void handleDelete(editing)}>
-                    <Trash2 size={13} />删除
-                  </button>
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button className="btn ghost" onClick={() => setEditing(null)}>取消</button>
-                <button className="btn" onClick={() => void saveEditing()}>保存</button>
-              </div>
-            </>
-          }
-        >
-          <div className="field">
-            <label>任务标题 *</label>
-            <input
-              className="input"
-              autoFocus
-              value={editing.title}
-              placeholder="输入任务标题"
-              onChange={(e) => setEditing({ ...editing, title: e.target.value })}
-              onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') void saveEditing() }}
-            />
-          </div>
+      <TaskEditorDrawer
+        task={editing}
+        onClose={() => setEditing(null)}
+        onOpenSchedule={(t, existingEvent) => setScheduling({ task: t, existingEvent })}
+      />
 
-          <div className="field-row">
-            <div className="field">
-              <label>项目</label>
-              <select
-                className="select"
-                value={editing.projectId ?? ''}
-                onChange={(e) => setEditing({ ...editing, projectId: e.target.value ? Number(e.target.value) : undefined })}
-              >
-                <option value="">未分类</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </div>
-            <div className="field">
-              <label>优先级</label>
-              <select
-                className="select"
-                value={editing.priority}
-                onChange={(e) => setEditing({ ...editing, priority: e.target.value as Priority })}
-              >
-                <option value="high">高</option>
-                <option value="medium">中</option>
-                <option value="low">低</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="field-row-3">
-            <div className="field">
-              <label>状态</label>
-              <select
-                className="select"
-                value={editing.status}
-                onChange={(e) => setEditing({ ...editing, status: e.target.value as TaskStatus })}
-              >
-                <option value="todo">待办</option>
-                <option value="doing">进行中</option>
-                <option value="done">已完成</option>
-              </select>
-            </div>
-            <div className="field">
-              <label>预计(分)</label>
-              <input
-                className="input"
-                type="number"
-                min="0"
-                value={editing.estimatedMin ?? ''}
-                onChange={(e) => setEditing({ ...editing, estimatedMin: e.target.value ? Number(e.target.value) : undefined })}
-              />
-            </div>
-            <div className="field">
-              <label>重复</label>
-              <select
-                className="select"
-                value={editing.recurrence ?? 'none'}
-                onChange={(e) => setEditing({ ...editing, recurrence: e.target.value as Recurrence })}
-              >
-                {(Object.keys(RECURRENCE_LABEL) as Recurrence[]).map((r) => (
-                  <option key={r} value={r}>{RECURRENCE_LABEL[r]}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="field">
-            <label>截止日期</label>
-            <input
-              className="input"
-              type="date"
-              value={editing.dueDate ? fmtDate(editing.dueDate) : ''}
-              onChange={(e) => setEditing({ ...editing, dueDate: e.target.value ? new Date(e.target.value).getTime() : undefined })}
-            />
-          </div>
-
-          <div className="field">
-            <label>标签</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {(editing.tags ?? []).map((tag) => (
-                <button
-                  key={tag}
-                  className="chip active"
-                  onClick={() => setEditing({ ...editing, tags: editing.tags.filter((x) => x !== tag) })}
-                >
-                  #{tag} ×
-                </button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <input
-                className="input sm"
-                placeholder="新标签，回车添加"
-                value={newTagText}
-                onChange={(e) => setNewTagText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    const tag = newTagText.trim().replace(/^#/, '')
-                    if (tag && !editing.tags.includes(tag)) {
-                      setEditing({ ...editing, tags: [...editing.tags, tag] })
-                    }
-                    setNewTagText('')
-                  }
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="field">
-            <label>子任务（{editing.subtasks?.filter((s) => s.done).length ?? 0}/{editing.subtasks?.length ?? 0}）</label>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {(editing.subtasks ?? []).map((s: Subtask) => (
-                <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <button
-                    className={`subtask-box ${s.done ? 'done' : ''}`}
-                    onClick={() =>
-                      setEditing({
-                        ...editing,
-                        subtasks: (editing.subtasks ?? []).map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)),
-                      })
-                    }
-                  >
-                    {s.done && <Check size={9} strokeWidth={3} />}
-                  </button>
-                  <input
-                    className="input sm"
-                    value={s.title}
-                    onChange={(e) =>
-                      setEditing({
-                        ...editing,
-                        subtasks: (editing.subtasks ?? []).map((x) => (x.id === s.id ? { ...x, title: e.target.value } : x)),
-                      })
-                    }
-                  />
-                  <button
-                    className="icon-btn sm"
-                    onClick={() => setEditing({ ...editing, subtasks: (editing.subtasks ?? []).filter((x) => x.id !== s.id) })}
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              ))}
-              <input
-                className="input sm"
-                placeholder="输入子任务，回车快速添加…"
-                value={newSubText}
-                onChange={(e) => setNewSubText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && newSubText.trim()) {
-                    e.preventDefault()
-                    setEditing({
-                      ...editing,
-                      subtasks: [...(editing.subtasks ?? []), { id: newSubtaskId(), title: newSubText.trim(), done: false }],
-                    })
-                    setNewSubText('')
-                  }
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="field">
-            <label>备注</label>
-            <textarea
-              className="textarea"
-              value={editing.note ?? ''}
-              placeholder="补充背景、验收标准或链接…"
-              onChange={(e) => setEditing({ ...editing, note: e.target.value })}
-            />
-          </div>
-
-          {editHistory.length > 0 && (
-            <div className="field">
-              <label>历史投入记录（共 {fmtDurationShort(editHistory.reduce((s, e) => s + e.durationSec, 0))}）</label>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {editHistory.slice(0, 6).map((e) => (
-                  <div
-                    key={e.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: 12,
-                      color: 'var(--text-sub)',
-                      padding: '6px 10px',
-                      borderRadius: 6,
-                      background: 'var(--surface-2)',
-                    }}
-                  >
-                    <span>{fmtDate(e.startAt, 'M/d HH:mm')} · {CATEGORY_LABEL[e.category]}</span>
-                    <span className="tabular">{fmtDurationShort(e.durationSec)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </Drawer>
+      {scheduling && (
+        <TaskScheduleModal
+          task={scheduling.task}
+          existingEvent={scheduling.existingEvent}
+          onClose={() => setScheduling(null)}
+        />
       )}
     </div>
   )

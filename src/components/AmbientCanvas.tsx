@@ -37,6 +37,7 @@ export default function AmbientCanvas() {
   const accent = useStore((s) => s.settings.accent)
   const enabled = useStore((s) => s.settings.enableParticles)
   const isFocusing = useStore((s) => !!s.focus && s.focus.segmentStartAt !== null)
+  const isBreaking = useStore((s) => !!s.breakTimer)
 
   const [windowVisible, setWindowVisible] = useState(() => !document.hidden)
   const [windowFocused, setWindowFocused] = useState(() =>
@@ -99,6 +100,14 @@ export default function AmbientCanvas() {
       offElectronVis?.()
     }
   }, [])
+
+  useEffect(() => {
+    if (windowVisible) delete document.documentElement.dataset.winHidden
+    else document.documentElement.dataset.winHidden = '1'
+    return () => {
+      delete document.documentElement.dataset.winHidden
+    }
+  }, [windowVisible])
 
   const activeLoop = enabled && windowVisible && windowFocused
 
@@ -183,7 +192,8 @@ export default function AmbientCanvas() {
     const isLight = theme === 'light'
     const neutralRgb = isLight ? '99, 99, 102' : '212, 212, 216'
     const shimmerRgb = isLight ? '156, 146, 132' : '201, 169, 120'
-    const accentRgb = (ACCENT_RGB[accent] ?? ACCENT_RGB.indigo)[isLight ? 'light' : 'dark']
+    const effectiveAccent = isBreaking ? 'emerald' : accent
+    const accentRgb = (ACCENT_RGB[effectiveAccent] ?? ACCENT_RGB.indigo)[isLight ? 'light' : 'dark']
 
     const count = 96
     const particles: DustParticle[] = Array.from({ length: count }, (_, idx) => {
@@ -357,13 +367,13 @@ export default function AmbientCanvas() {
       window.removeEventListener('pointerleave', onLeave)
       window.removeEventListener('pointerdown', onDown)
     }
-  }, [enabled, theme, accent, windowVisible, windowFocused])
+  }, [enabled, theme, accent, isBreaking, windowVisible, windowFocused])
 
   const paused = !windowVisible || !windowFocused
 
   return (
     <div
-      className={`ambient-stage ${enabled ? 'animated' : ''} ${isFocusing ? 'focusing' : ''} ${paused ? 'paused' : ''}`}
+      className={`ambient-stage ${enabled ? 'animated' : ''} ${isFocusing ? 'focusing' : ''} ${isBreaking ? 'breaking' : ''} ${paused ? 'paused' : ''}`}
       aria-hidden="true"
     >
       <img

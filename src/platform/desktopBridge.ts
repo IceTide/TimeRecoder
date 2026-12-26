@@ -9,6 +9,7 @@ import type {
   EngineSnapshot,
   EngineStartFocusOptions,
   FloatingCommand,
+  FloatingHitRect,
   FloatingStatePayload,
   LegacyMigrationReport,
   MediaControlAction,
@@ -55,9 +56,19 @@ export function initDesktopBridge(): void {
   if (window.electronAPI) return
   if (!('__TAURI_INTERNALS__' in window)) return
 
+  const platform = detectPlatform()
+  if (typeof document !== 'undefined') {
+    if (platform === 'win32') {
+      document.documentElement.dataset.electronWin = '1'
+      document.documentElement.dataset.tauriWin = '1'
+    } else if (platform === 'darwin') {
+      document.documentElement.dataset.electronMac = '1'
+    }
+  }
+
   window.electronAPI = {
     isTauri: true,
-    platform: detectPlatform(),
+    platform,
     openExternal: (url: string) => invoke<void>('open_external', { url }),
     notify: (title: string, body: string) => invoke<void>('notify', { title, body }),
     getVersion: () => invoke<string>('app_version'),
@@ -79,7 +90,10 @@ export function initDesktopBridge(): void {
     },
     onFloatingState: (handler) => subscribe<FloatingStatePayload>('floating-state', handler),
     setFloatingIgnoreMouse: () => {
-      // No-op: floating window uses tight dynamic bounds with native drag
+      // Handled natively via per-element hit rects in floating.rs
+    },
+    setFloatingHitRects: (rects: FloatingHitRect[]) => {
+      void invoke('set_floating_hit_rects', { rects }).catch(() => { /* ignore */ })
     },
     resizeFloatingWindow: (width: number, height: number) =>
       invoke<'left' | 'right'>('resize_floating_window', { width, height }),
@@ -142,13 +156,20 @@ export function initDesktopBridge(): void {
     engineResumeFocus: () => invoke<EngineSnapshot>('engine_resume_focus'),
     engineExtendFocus: (extraMin: number) => invoke<EngineSnapshot>('engine_extend_focus', { extraMin }),
     engineSetFocusNote: (note: string) => invoke<EngineSnapshot>('engine_set_focus_note', { note }),
+    engineSetFocusTasks: (taskIds: number[]) => invoke<EngineSnapshot>('engine_set_focus_tasks', { taskIds }),
     engineFinishFocus: (status: 'completed' | 'aborted') =>
       invoke<EngineFinishResult>('engine_finish_focus', { status }),
     engineCancelFocus: () => invoke<EngineSnapshot>('engine_cancel_focus'),
     engineStartBreak: (kind: 'short' | 'long', plannedMin?: number) =>
       invoke<EngineSnapshot>('engine_start_break', { kind, plannedMin: plannedMin ?? null }),
+    engineExtendBreak: (extraMin: number) =>
+      invoke<EngineSnapshot>('engine_extend_break', { extraMin }),
     engineSkipBreak: () => invoke<EngineSnapshot>('engine_skip_break'),
     engineDismissBanner: () => invoke<EngineSnapshot>('engine_dismiss_banner'),
+    engineDismissEndingSoon: (promptKey?: string) =>
+      invoke<EngineSnapshot>('engine_dismiss_ending_soon', { promptKey: promptKey ?? null }),
+    engineDismissBreakCompleted: () => invoke<EngineSnapshot>('engine_dismiss_break_completed'),
+    engineConfirmNextFocus: () => invoke<EngineSnapshot>('engine_confirm_next_focus'),
     engineSnoozeSchedule: (key: string, minutes: number) =>
       invoke<void>('engine_snooze_schedule', { key, minutes }),
     mediaGetState: () => invoke<MediaStatePayload>('media_get_state'),

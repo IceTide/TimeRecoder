@@ -161,6 +161,15 @@ pub fn build_tray_menu(
         "打开桌面悬浮窗"
     };
     let float_item = MenuItem::with_id(app, "toggle-float", float_label, true, None::<&str>)?;
+    let floating_locked = app
+        .try_state::<crate::commands::AppState>()
+        .and_then(|st| {
+            st.last_floating_state
+                .lock()
+                .ok()
+                .and_then(|v| v.get("locked").and_then(|b| b.as_bool()))
+        })
+        .unwrap_or(false);
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let settings_item = MenuItem::with_id(app, "settings", "打开设置", true, None::<&str>)?;
@@ -170,6 +179,15 @@ pub fn build_tray_menu(
     let menu = Menu::new(app)?;
     menu.append(&show_item)?;
     menu.append(&float_item)?;
+    if floating_open || floating_locked {
+        let lock_label = if floating_locked {
+            "解锁悬浮窗 (Ctrl+Shift+L)"
+        } else {
+            "锁定悬浮窗（鼠标穿透）"
+        };
+        let lock_item = MenuItem::with_id(app, "toggle-float-lock", lock_label, true, None::<&str>)?;
+        menu.append(&lock_item)?;
+    }
     menu.append(&sep1)?;
 
     if is_focusing {

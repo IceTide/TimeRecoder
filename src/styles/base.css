@@ -110,25 +110,15 @@ select option {
   white-space: nowrap;
 }
 
-/* 精致细滚动条 */
+/* 全局隐藏原生滚动条，保持磨砂玻璃界面纯净，同时保留完整滚轮与触控板滚动 */
+* {
+  scrollbar-width: none;
+}
+
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: var(--radius-pill);
-  border: 2px solid transparent;
-  background-clip: content-box;
-  opacity: 0.6;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-mute);
-  border: 2px solid transparent;
-  background-clip: content-box;
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 @keyframes spin {

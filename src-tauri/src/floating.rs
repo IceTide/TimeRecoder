@@ -1,6 +1,7 @@
 use crate::commands::AppState;
 use crate::win_monitor;
 use crate::window_state::{is_rect_visible_on_monitors, save_window_state};
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,6 +11,17 @@ use tauri::{
 };
 
 pub const FLOATING_LABEL: &str = "floating";
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FloatingHitRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    #[serde(default)]
+    pub radius: f64,
+}
 
 #[derive(Debug, Clone)]
 pub struct FloatingDragSession {
@@ -31,6 +43,8 @@ pub struct FloatingRuntime {
     pub hover_active: bool,
     pub hover_flag: Option<Arc<AtomicBool>>,
     pub drag_flag: Option<Arc<AtomicBool>>,
+    pub hit_rects: Vec<FloatingHitRect>,
+    pub ignore_cursor: bool,
 }
 
 impl Default for FloatingRuntime {
@@ -44,8 +58,81 @@ impl Default for FloatingRuntime {
             hover_active: false,
             hover_flag: None,
             drag_flag: None,
+            hit_rects: Vec::new(),
+            ignore_cursor: false,
         }
     }
+}
+
+pub fn point_in_rounded_rect(px: f64, py: f64, r: &FloatingHitRect, pad: f64) -> bool {
+    if r.width <= 0.0 || r.height <= 0.0 {
+        return false;
+    }
+    let left = r.x - pad;
+    let top = r.y - pad;
+    let right = r.x + r.width + pad;
+    let bottom = r.y + r.height + pad;
+    if px < left || px > right || py < top || py > bottom {
+        return false;
+    }
+    let w = right - left;
+    let h = bottom - top;
+    let rad = (r.radius + pad).max(0.0).min(w * 0.5).min(h * 0.5);
+    if rad <= 0.5 {
+        return true;
+    }
+    let cx = if px < left + rad {
+        left + rad
+    } else if px > right - rad {
+        right - rad
+    } else {
+        return true;
+    };
+    let cy = if py < top + rad {
+        top + rad
+    } else if py > bottom - rad {
+        bottom - rad
+    } else {
+        return true;
+    };
+    let dx = px - cx;
+    let dy = py - cy;
+    dx * dx + dy * dy <= rad * rad
+}
+
+pub fn point_in_any_hit_rect(px: f64, py: f64, rects: &[FloatingHitRect], pad: f64) -> bool {
+    rects.iter().any(|r| point_in_rounded_rect(px, py, r, pad))
+}
+
+pub fn compute_should_ignore_cursor(
+    locked: bool,
+    dragging: bool,
+    cur_ignored: bool,
+    mouse_down: bool,
+    lx: f64,
+    ly: f64,
+    rects: &[FloatingHitRect],
+) -> bool {
+    if locked {
+        return true;
+    }
+    if dragging || rects.is_empty() {
+        return false;
+    }
+    if !cur_ignored && mouse_down {
+        return false;
+    }
+    !point_in_any_hit_rect(lx, ly, rects, 1.0)
+}
+
+fn is_floating_locked_cached(state: &AppState) -> bool {
+    state
+        .last_floating_state
+        .lock()
+        .unwrap()
+        .get("locked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
 }
 
 pub fn compute_align(win: &WebviewWindow) -> String {
@@ -117,6 +204,107 @@ fn is_cursor_inside(
         && cur.1 <= pos.y + h - pad_bottom
 }
 
+fn apply_click_through_once(app: &AppHandle, win: &WebviewWindow) -> bool {
+    let state = app.state::<AppState>();
+    let locked = is_floating_locked_cached(&state);
+    let (dragging, cur_ignored, rects) = {
+        let rt = state.floating.lock().unwrap();
+        let d = rt.drag_session.as_ref().map(|s| s.active).unwrap_or(false)
+            || win_monitor::is_floating_in_size_move();
+        (d, rt.ignore_cursor, rt.hit_rects.clone())
+    };
+
+    if locked {
+        if !cur_ignored {
+            if win.set_ignore_cursor_events(true).is_ok() {
+                state.floating.lock().unwrap().ignore_cursor = true;
+            }
+        }
+        return false;
+    }
+
+    let Some(cur) = win_monitor::get_cursor_pos() else {
+        return false;
+    };
+    let pos = win.inner_position().or_else(|_| win.outer_position());
+    let sz = win.inner_size().or_else(|_| win.outer_size());
+    let (Ok(pos), Ok(sz)) = (pos, sz) else {
+        return false;
+    };
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let approach = (32.0 * scale).round() as i32;
+    let near_window = cur.0 >= pos.x - approach
+        && cur.0 <= pos.x + sz.width as i32 + approach
+        && cur.1 >= pos.y - approach
+        && cur.1 <= pos.y + sz.height as i32 + approach;
+
+    let lx = (cur.0 - pos.x) as f64 / scale;
+    let ly = (cur.1 - pos.y) as f64 / scale;
+
+    let should_ignore = compute_should_ignore_cursor(
+        false,
+        dragging,
+        cur_ignored,
+        win_monitor::is_mouse_button_down(),
+        lx,
+        ly,
+        &rects,
+    );
+
+    if should_ignore != cur_ignored {
+        if win.set_ignore_cursor_events(should_ignore).is_ok() {
+            state.floating.lock().unwrap().ignore_cursor = should_ignore;
+        }
+    }
+    near_window
+}
+
+pub fn sync_lock_state(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let locked = is_floating_locked_cached(&state);
+    if locked {
+        stop_drag_timer(app);
+        let was_hover = {
+            let mut rt = state.floating.lock().unwrap();
+            rt.drag_session = None;
+            let prev = rt.hover_active;
+            rt.hover_active = false;
+            prev
+        };
+        if was_hover {
+            let _ = app.emit_to(FLOATING_LABEL, "floating-hover", false);
+        }
+    }
+    if let Some(win) = app.get_webview_window(FLOATING_LABEL) {
+        let _ = apply_click_through_once(app, &win);
+    }
+    let floating_open = app.get_webview_window(FLOATING_LABEL).is_some();
+    let tray_state = state.last_tray_state.lock().unwrap().clone();
+    crate::tray::refresh_tray_menu(app, &tray_state, floating_open);
+}
+
+pub fn set_hit_rects(app: &AppHandle, rects: Vec<FloatingHitRect>) {
+    let clean: Vec<FloatingHitRect> = rects
+        .into_iter()
+        .filter(|r| {
+            r.x.is_finite()
+                && r.y.is_finite()
+                && r.width.is_finite()
+                && r.height.is_finite()
+                && r.width > 0.0
+                && r.height > 0.0
+        })
+        .take(16)
+        .collect();
+    let state = app.state::<AppState>();
+    {
+        state.floating.lock().unwrap().hit_rects = clean;
+    }
+    if let Some(win) = app.get_webview_window(FLOATING_LABEL) {
+        let _ = apply_click_through_once(app, &win);
+    }
+}
+
 pub fn sync_hover_watcher(app: &AppHandle, seed_from_halo: bool) {
     let Some(win) = app.get_webview_window(FLOATING_LABEL) else {
         stop_hover_watcher(app, false);
@@ -132,18 +320,30 @@ pub fn sync_hover_watcher(app: &AppHandle, seed_from_halo: bool) {
         .unwrap_or(false);
 
     if !auto_hide {
-        stop_hover_watcher(app, true);
-        return;
-    }
-
-    if seed_from_halo {
+        let was_hover = {
+            let mut rt = state.floating.lock().unwrap();
+            let prev = rt.hover_active;
+            rt.hover_active = false;
+            prev
+        };
+        if was_hover {
+            let _ = app.emit_to(FLOATING_LABEL, "floating-hover", false);
+        }
+    } else if seed_from_halo {
         if let (Some(cur), Ok(pos), Ok(sz)) = (
             win_monitor::get_cursor_pos(),
-            win.outer_position(),
-            win.outer_size(),
+            win.inner_position().or_else(|_| win.outer_position()),
+            win.inner_size().or_else(|_| win.outer_size()),
         ) {
             let scale = win.scale_factor().unwrap_or(1.0);
-            let inside = is_cursor_inside(cur, pos, sz, scale, true);
+            let rects = state.floating.lock().unwrap().hit_rects.clone();
+            let inside = if !rects.is_empty() {
+                let lx = (cur.0 - pos.x) as f64 / scale;
+                let ly = (cur.1 - pos.y) as f64 / scale;
+                point_in_any_hit_rect(lx, ly, &rects, 10.0)
+            } else {
+                is_cursor_inside(cur, pos, sz, scale, true)
+            };
             {
                 let mut rt = state.floating.lock().unwrap();
                 rt.hover_active = inside;
@@ -164,23 +364,43 @@ pub fn sync_hover_watcher(app: &AppHandle, seed_from_halo: bool) {
 
     let app_handle = app.clone();
     std::thread::Builder::new()
-        .name("tr-floating-hover".to_string())
+        .name("tr-floating-cursor".to_string())
         .spawn(move || {
             let mut leave_at: Option<Instant> = None;
+            let mut near_window = false;
             while flag.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(95));
+                let sleep_ms = if near_window { 15 } else { 75 };
+                std::thread::sleep(Duration::from_millis(sleep_ms));
                 if !flag.load(Ordering::Relaxed) {
                     break;
                 }
                 let Some(win) = app_handle.get_webview_window(FLOATING_LABEL) else {
                     break;
                 };
+                near_window = apply_click_through_once(&app_handle, &win);
+
                 let state = app_handle.state::<AppState>();
-                let (dragging, hover_active) = {
+                let (auto_hide, locked) = {
+                    let last = state.last_floating_state.lock().unwrap();
+                    (
+                        last.get("autoHideOnHover")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false),
+                        last.get("locked")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false),
+                    )
+                };
+                if !auto_hide || locked {
+                    leave_at = None;
+                    continue;
+                }
+
+                let (dragging, hover_active, rects) = {
                     let rt = state.floating.lock().unwrap();
                     let d = rt.drag_session.as_ref().map(|s| s.active).unwrap_or(false)
                         || win_monitor::is_floating_in_size_move();
-                    (d, rt.hover_active)
+                    (d, rt.hover_active, rt.hit_rects.clone())
                 };
                 if dragging {
                     leave_at = None;
@@ -188,13 +408,20 @@ pub fn sync_hover_watcher(app: &AppHandle, seed_from_halo: bool) {
                 }
                 let (Some(cur), Ok(pos), Ok(sz)) = (
                     win_monitor::get_cursor_pos(),
-                    win.outer_position(),
-                    win.outer_size(),
+                    win.inner_position().or_else(|_| win.outer_position()),
+                    win.inner_size().or_else(|_| win.outer_size()),
                 ) else {
                     continue;
                 };
                 let scale = win.scale_factor().unwrap_or(1.0);
-                let inside = is_cursor_inside(cur, pos, sz, scale, hover_active);
+                let inside = if !rects.is_empty() {
+                    let lx = (cur.0 - pos.x) as f64 / scale;
+                    let ly = (cur.1 - pos.y) as f64 / scale;
+                    let pad = if hover_active { 10.0 } else { 1.0 };
+                    point_in_any_hit_rect(lx, ly, &rects, pad)
+                } else {
+                    is_cursor_inside(cur, pos, sz, scale, hover_active)
+                };
                 if inside {
                     leave_at = None;
                     if !hover_active {
@@ -310,6 +537,8 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
         rt.ignore_moved_until = Some(Instant::now() + Duration::from_millis(200));
         rt.drag_session = None;
         rt.hover_active = false;
+        rt.hit_rects.clear();
+        rt.ignore_cursor = false;
     }
 
     let win = WebviewWindowBuilder::new(
@@ -332,6 +561,7 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
     if let Some((px, py)) = pos_phys {
         let _ = win.set_position(PhysicalPosition::new(px, py));
     }
+    win_monitor::disable_webview2_non_client_regions(&win);
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         win_monitor::install_smooth_resize_subclass(hwnd.0 as isize, app.clone(), true);
@@ -410,6 +640,8 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
                 rt.expanded = false;
                 rt.pre_expand_y = None;
                 rt.align = "right".to_string();
+                rt.hit_rects.clear();
+                rt.ignore_cursor = false;
             }
             let _ = app_evt.emit_to("main", "floating-open-change", false);
             let tray_state = state.last_tray_state.lock().unwrap().clone();
@@ -434,6 +666,7 @@ pub fn create_floating_window(app: &AppHandle, inactive: bool) -> tauri::Result<
 
     let _ = app.emit_to(FLOATING_LABEL, "floating-align", align);
     let _ = app.emit_to("main", "floating-open-change", true);
+    let _ = apply_click_through_once(app, &win);
     let tray_state = state.last_tray_state.lock().unwrap().clone();
     crate::tray::refresh_tray_menu(app, &tray_state, true);
     sync_hover_watcher(app, false);
@@ -493,8 +726,8 @@ pub fn resize_floating(app: &AppHandle, width: f64, height: f64) -> String {
         return state.floating.lock().unwrap().align.clone();
     };
     let scale = win.scale_factor().unwrap_or(1.0);
-    let req_w_log = width.clamp(72.0, 420.0);
-    let req_h_log = height.clamp(64.0, 540.0);
+    let req_w_log = width.clamp(58.0, 560.0);
+    let req_h_log = height.clamp(54.0, 820.0);
     let next_w = (req_w_log * scale).round() as i32;
     let next_h = (req_h_log * scale).round() as i32;
 
@@ -726,27 +959,14 @@ pub fn on_floating_native_drag_end(app: &AppHandle) {
         return;
     };
     let state = app.state::<AppState>();
-    let is_expanded = state.floating.lock().unwrap().expanded;
-    let computed_align = if !is_expanded {
-        Some(compute_align(&win))
-    } else {
-        None
-    };
+    let computed_align = compute_align(&win);
     let next_align = {
         let mut rt = state.floating.lock().unwrap();
         rt.pre_expand_y = None;
-        if let Some(a) = computed_align {
-            if !rt.expanded {
-                let changed = a != rt.align;
-                rt.align = a.clone();
-                if changed {
-                    Some(a)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
+        let changed = computed_align != rt.align;
+        rt.align = computed_align.clone();
+        if changed {
+            Some(computed_align)
         } else {
             None
         }
@@ -768,26 +988,13 @@ pub fn end_drag(app: &AppHandle) {
     };
     if was_active {
         if let Some(win) = app.get_webview_window(FLOATING_LABEL) {
-            let is_expanded = state.floating.lock().unwrap().expanded;
-            let computed_align = if !is_expanded {
-                Some(compute_align(&win))
-            } else {
-                None
-            };
+            let computed_align = compute_align(&win);
             let next_align = {
                 let mut rt = state.floating.lock().unwrap();
-                if let Some(a) = computed_align {
-                    if !rt.expanded {
-                        let changed = a != rt.align;
-                        rt.align = a.clone();
-                        if changed {
-                            Some(a)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
+                let changed = computed_align != rt.align;
+                rt.align = computed_align.clone();
+                if changed {
+                    Some(computed_align)
                 } else {
                     None
                 }
@@ -797,5 +1004,65 @@ pub fn end_drag(app: &AppHandle) {
             }
             persist_floating_bounds(app, &win);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounded_rect_hit_test_passes_through_empty_corners_and_gaps() {
+        let pill = FloatingHitRect {
+            x: 80.0,
+            y: 10.0,
+            width: 180.0,
+            height: 44.0,
+            radius: 22.0,
+        };
+        let card = FloatingHitRect {
+            x: 14.0,
+            y: 61.0,
+            width: 246.0,
+            height: 120.0,
+            radius: 16.0,
+        };
+        let rects = vec![pill, card];
+
+        // Top-left empty space next to narrower pill (where underlying app's close X sits!) -> click-through
+        assert!(!point_in_any_hit_rect(30.0, 28.0, &rects, 1.0));
+        // Gap between pill and card -> click-through
+        assert!(!point_in_any_hit_rect(120.0, 57.5, &rects, 1.0));
+        // Outer curved corner of pill -> click-through
+        assert!(!point_in_rounded_rect(81.0, 11.0, &pill, 0.0));
+        // Center of pill and card -> interactive
+        assert!(point_in_any_hit_rect(170.0, 32.0, &rects, 1.0));
+        assert!(point_in_any_hit_rect(120.0, 110.0, &rects, 1.0));
+    }
+
+    #[test]
+    fn lock_mode_forces_full_click_through_everywhere() {
+        let pill = FloatingHitRect {
+            x: 80.0,
+            y: 10.0,
+            width: 180.0,
+            height: 44.0,
+            radius: 22.0,
+        };
+        let rects = vec![pill];
+
+        // Locked: even center of pill, dragging, or mouse button held MUST ignore cursor events
+        assert!(compute_should_ignore_cursor(true, false, false, false, 170.0, 32.0, &rects));
+        assert!(compute_should_ignore_cursor(true, true, false, true, 170.0, 32.0, &rects));
+        assert!(compute_should_ignore_cursor(true, false, false, false, 170.0, 32.0, &[]));
+
+        // Unlocked: center of pill is interactive, empty gap passes through
+        assert!(!compute_should_ignore_cursor(false, false, false, false, 170.0, 32.0, &rects));
+        assert!(compute_should_ignore_cursor(false, false, false, false, 20.0, 20.0, &rects));
+        // Unlocked while dragging or holding mouse button over interactive window stays captured
+        assert!(!compute_should_ignore_cursor(false, true, false, false, 20.0, 20.0, &rects));
+        assert!(!compute_should_ignore_cursor(false, false, false, true, 20.0, 20.0, &rects));
+        // Already ignored + mouse button held on underlying app stays pass-through
+        assert!(compute_should_ignore_cursor(false, false, true, true, 20.0, 20.0, &rects));
     }
 }

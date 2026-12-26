@@ -63,6 +63,8 @@ impl AppState {
             "theme": "dark",
             "accent": "indigo",
             "glassOpacity": 60,
+            "floatingOpacity": 76,
+            "floatingScale": 100,
             "defaultMin": 25,
             "todayFocusSec": 0,
             "dailyFocusGoalMin": 120,
@@ -70,9 +72,22 @@ impl AppState {
             "todaySessions": 0,
             "overdueBreak": false,
             "upcomingEvent": null,
+            "completedPrompt": null,
+            "endingSoonPrompt": null,
+            "breakCompletedPrompt": null,
+            "continuousMode": false,
             "presets": [25, 50, 90],
             "widgetStyle": "timer",
-            "autoHideOnHover": false
+            "autoHideOnHover": false,
+            "locked": false,
+            "showTodos": false,
+            "todos": [],
+            "totalTodoCount": 0,
+            "focusTaskId": null,
+            "focusTaskIds": [],
+            "showSchedule": false,
+            "scheduleEvents": [],
+            "totalScheduleCount": 0
         });
         Self {
             data_dir: Mutex::new(initial_data_dir),
@@ -140,6 +155,7 @@ pub fn show_main_window_with_action(app: &AppHandle, action: Option<&str>) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
+        win_monitor::sync_webview_visibility(&win, true);
         let _ = win.set_focus();
         #[cfg(windows)]
         if let Ok(hwnd) = win.hwnd() {
@@ -239,10 +255,14 @@ pub fn persist_main_bounds(app: &AppHandle) {
     if *state.mini_mode.lock().unwrap() {
         return;
     }
+    let is_min = win.is_minimized().unwrap_or(false);
+    if is_min {
+        return;
+    }
     let is_max = win.is_maximized().unwrap_or(false);
     let bounds = if !is_max {
         match (win.outer_position(), win.outer_size(), win.scale_factor()) {
-            (Ok(pos), Ok(sz), Ok(scale)) => Some((pos, sz, scale)),
+            (Ok(pos), Ok(sz), Ok(scale)) => Some((pos.x, pos.y, sz.width, sz.height, scale)),
             _ => None,
         }
     } else {
@@ -250,12 +270,8 @@ pub fn persist_main_bounds(app: &AppHandle) {
     };
     let snapshot = {
         let mut ws = state.window_state.lock().unwrap();
-        ws.is_maximized = Some(is_max);
-        if let Some((pos, sz, scale)) = bounds {
-            ws.x = Some(pos.x);
-            ws.y = Some(pos.y);
-            ws.width = ((sz.width as f64) / scale).round().max(920.0) as u32;
-            ws.height = ((sz.height as f64) / scale).round().max(620.0) as u32;
+        if !crate::window_state::update_main_bounds(&mut ws, is_min, is_max, bounds) {
+            return;
         }
         ws.clone()
     };
@@ -299,6 +315,9 @@ pub fn handle_tray_menu_event(app: &AppHandle, id: &str) {
         "toggle-win" => toggle_main_window(app),
         "toggle-float" => {
             floating::toggle_floating_blocking(app, None, false);
+        }
+        "toggle-float-lock" => {
+            engine::toggle_floating_locked(app, false);
         }
         "start-focus" => {
             engine::start_focus_default(app);
@@ -438,20 +457,31 @@ pub fn is_floating_open(app: AppHandle) -> bool {
 
 #[tauri::command]
 pub fn sync_floating_state(app: AppHandle, state: State<AppState>, payload: Value) {
-    let prev_auto_hide = state
-        .last_floating_state
-        .lock()
-        .unwrap()
+    let (prev_auto_hide, prev_locked) = {
+        let last = state.last_floating_state.lock().unwrap();
+        (
+            last.get("autoHideOnHover")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            last.get("locked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        )
+    };
+    let next_auto_hide = payload
         .get("autoHideOnHover")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let next_auto_hide = payload
-        .get("autoHideOnHover")
+    let next_locked = payload
+        .get("locked")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     *state.last_floating_state.lock().unwrap() = payload.clone();
     let _ = app.emit_to(FLOATING_LABEL, "floating-state", payload);
     floating::sync_hover_watcher(&app, !prev_auto_hide && next_auto_hide);
+    if prev_locked != next_locked {
+        floating::sync_lock_state(&app);
+    }
 }
 
 #[tauri::command]
@@ -471,6 +501,9 @@ pub async fn send_floating_command(app: AppHandle, cmd: Value) {
             "start" => {
                 let planned_min = cmd.get("plannedMin").and_then(|v| v.as_i64());
                 let task_id = cmd.get("taskId").and_then(|v| v.as_i64());
+                let task_ids = cmd.get("taskIds").and_then(|v| v.as_array()).map(|arr| {
+                    arr.iter().filter_map(|x| x.as_i64()).collect::<Vec<i64>>()
+                });
                 let project_id = cmd.get("projectId").and_then(|v| v.as_i64());
                 let custom_label = cmd
                     .get("label")
@@ -486,11 +519,17 @@ pub async fn send_floating_command(app: AppHandle, cmd: Value) {
                         mode: Some("countdown".to_string()),
                         planned_min,
                         task_id,
+                        task_ids,
                         project_id,
                         custom_label,
                         replace_active,
                     },
                 );
+            }
+            "toggle-focus-task" => {
+                if let Some(task_id) = cmd.get("taskId").and_then(|v| v.as_i64()) {
+                    let _ = engine::toggle_focus_task(&app, task_id);
+                }
             }
             "start-break" => {
                 let kind = cmd.get("kind").and_then(|v| v.as_str()).unwrap_or("short");
@@ -511,11 +550,38 @@ pub async fn send_floating_command(app: AppHandle, cmd: Value) {
                 let minutes = cmd.get("minutes").and_then(|v| v.as_i64()).unwrap_or(5);
                 let _ = engine::extend_focus(&app, minutes);
             }
+            "extend-break" => {
+                let minutes = cmd.get("minutes").and_then(|v| v.as_i64()).unwrap_or(5);
+                let _ = engine::extend_break(&app, minutes);
+            }
             "finish" => {
                 let _ = engine::finish_focus(&app, "aborted");
             }
             "skip-break" => {
                 let _ = engine::skip_break(&app);
+            }
+            "dismiss-completed" => {
+                let _ = engine::dismiss_banner(&app);
+            }
+            "dismiss-ending-soon" => {
+                let prompt_key = cmd
+                    .get("promptKey")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let _ = engine::dismiss_ending_soon(&app, prompt_key);
+            }
+            "dismiss-break-completed" => {
+                let _ = engine::dismiss_break_completed(&app);
+            }
+            "confirm-next-focus" => {
+                let _ = engine::confirm_next_focus(&app);
+            }
+            "set-continuous-mode" => {
+                let enabled = cmd
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                engine::set_continuous_mode(&app, enabled);
             }
             "set-style" => {
                 let style = cmd.get("style").and_then(|v| v.as_str()).unwrap_or("timer");
@@ -527,6 +593,48 @@ pub async fn send_floating_command(app: AppHandle, cmd: Value) {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 engine::set_floating_auto_hide(&app, enabled);
+            }
+            "set-locked" => {
+                let enabled = cmd
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                engine::set_floating_locked(&app, enabled, true);
+            }
+            "set-show-todos" => {
+                let enabled = cmd
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                engine::set_floating_show_todos(&app, enabled);
+            }
+            "set-show-schedule" => {
+                let enabled = cmd
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                engine::set_floating_show_schedule(&app, enabled);
+            }
+            "set-floating-opacity" => {
+                if let Some(opacity) = cmd.get("opacity").and_then(|v| v.as_i64()) {
+                    engine::set_floating_opacity(&app, opacity);
+                }
+            }
+            "set-floating-scale" => {
+                if let Some(scale) = cmd.get("scale").and_then(|v| v.as_i64()) {
+                    engine::set_floating_scale(&app, scale);
+                }
+            }
+            "complete-task" => {
+                if let Some(task_id) = cmd.get("taskId").and_then(|v| v.as_i64()) {
+                    engine::complete_task(&app, task_id);
+                }
+            }
+            "open-todos" => {
+                show_main_window_with_action(&app, Some("goto-todo"));
+            }
+            "open-schedule" => {
+                show_main_window_with_action(&app, Some("goto-schedule"));
             }
             "media-toggle" => {
                 media_control::dispatch_action(&app, "toggle", None);
@@ -548,6 +656,11 @@ pub async fn send_floating_command(app: AppHandle, cmd: Value) {
 #[tauri::command]
 pub fn resize_floating_window(app: AppHandle, width: f64, height: f64) -> String {
     floating::resize_floating(&app, width, height)
+}
+
+#[tauri::command]
+pub fn set_floating_hit_rects(app: AppHandle, rects: Vec<floating::FloatingHitRect>) {
+    floating::set_hit_rects(&app, rects);
 }
 
 #[tauri::command]
@@ -851,6 +964,11 @@ pub fn engine_set_focus_note(app: AppHandle, note: String) -> EngineSnapshot {
 }
 
 #[tauri::command]
+pub fn engine_set_focus_tasks(app: AppHandle, task_ids: Vec<i64>) -> EngineSnapshot {
+    engine::set_focus_tasks(&app, task_ids)
+}
+
+#[tauri::command]
 pub fn engine_finish_focus(app: AppHandle, status: String) -> FinishFocusResult {
     engine::finish_focus(&app, &status)
 }
@@ -866,6 +984,11 @@ pub fn engine_start_break(app: AppHandle, kind: String, planned_min: Option<i64>
 }
 
 #[tauri::command]
+pub fn engine_extend_break(app: AppHandle, extra_min: i64) -> EngineSnapshot {
+    engine::extend_break(&app, extra_min)
+}
+
+#[tauri::command]
 pub fn engine_skip_break(app: AppHandle) -> EngineSnapshot {
     engine::skip_break(&app)
 }
@@ -873,6 +996,21 @@ pub fn engine_skip_break(app: AppHandle) -> EngineSnapshot {
 #[tauri::command]
 pub fn engine_dismiss_banner(app: AppHandle) -> EngineSnapshot {
     engine::dismiss_banner(&app)
+}
+
+#[tauri::command]
+pub fn engine_dismiss_ending_soon(app: AppHandle, prompt_key: Option<String>) -> EngineSnapshot {
+    engine::dismiss_ending_soon(&app, prompt_key)
+}
+
+#[tauri::command]
+pub fn engine_dismiss_break_completed(app: AppHandle) -> EngineSnapshot {
+    engine::dismiss_break_completed(&app)
+}
+
+#[tauri::command]
+pub fn engine_confirm_next_focus(app: AppHandle) -> EngineSnapshot {
+    engine::confirm_next_focus(&app)
 }
 
 #[tauri::command]

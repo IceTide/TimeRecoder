@@ -161,8 +161,24 @@ export const updateTask = async (id: number, changes: Partial<Task>) => {
 }
 export const deleteTask = async (id: number) => {
   await db.transaction('rw', [db.tasks, db.timeEntries, db.focusSessions, db.events], async () => {
-    await db.timeEntries.where('taskId').equals(id).modify({ taskId: undefined })
-    await db.focusSessions.where('taskId').equals(id).modify({ taskId: undefined })
+    await db.timeEntries.toCollection().modify((entry) => {
+      const hasLegacy = entry.taskId === id
+      const hasMulti = Array.isArray(entry.taskIds) && entry.taskIds.includes(id)
+      if (!hasLegacy && !hasMulti) return
+      const next = (Array.isArray(entry.taskIds) ? entry.taskIds : entry.taskId !== undefined ? [entry.taskId] : [])
+        .filter((tid) => tid !== id)
+      entry.taskId = next[0]
+      entry.taskIds = next.length > 0 ? next : undefined
+    })
+    await db.focusSessions.toCollection().modify((ss) => {
+      const hasLegacy = ss.taskId === id
+      const hasMulti = Array.isArray(ss.taskIds) && ss.taskIds.includes(id)
+      if (!hasLegacy && !hasMulti) return
+      const next = (Array.isArray(ss.taskIds) ? ss.taskIds : ss.taskId !== undefined ? [ss.taskId] : [])
+        .filter((tid) => tid !== id)
+      ss.taskId = next[0]
+      ss.taskIds = next.length > 0 ? next : undefined
+    })
     await db.events.where('taskId').equals(id).modify({ taskId: undefined })
     await db.tasks.delete(id)
   })

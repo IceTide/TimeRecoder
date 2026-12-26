@@ -1,4 +1,5 @@
 use crate::commands::AppState;
+use crate::leveldb_rekey::{inspect_leveldb_dir, rekey_leveldb_origin};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
@@ -10,7 +11,8 @@ pub const DB_FILE_NAME: &str = "timerecoder-db.json";
 pub const STORAGE_CONFIG_FILE: &str = "storage-config.json";
 const LEGACY_MIGRATION_PENDING_FILE: &str = ".legacy-migration-pending.json";
 const LEGACY_BACKUP_PREFIX: &str = ".legacy-migration-backup-";
-const LEGACY_NON_EMPTY_GUARD_BYTES: u64 = 24 * 1024;
+const LEGACY_NON_EMPTY_GUARD_BYTES: u64 = 4 * 1024;
+const LEGACY_TARGET_DB_NAME: &str = "TimeRecoder";
 pub const MANAGED_DATA_FILES: &[&str] = &[
     DB_FILE_NAME,
     "window-state.json",
@@ -60,6 +62,8 @@ pub struct LegacyMigrationPending {
     pub legacy_dir: String,
     pub target_dir: String,
     pub legacy_leveldb_bytes: u64,
+    #[serde(default)]
+    pub expected_non_empty: bool,
     pub started_at: u128,
 }
 
@@ -77,7 +81,7 @@ struct DbCounts {
     entries: usize,
     sessions: usize,
     events: usize,
-    settings: usize,
+    meaningful_settings: usize,
 }
 
 impl DbCounts {
@@ -85,8 +89,8 @@ impl DbCounts {
         self.projects + self.tasks + self.entries + self.sessions + self.events
     }
 
-    fn has_any_data(&self) -> bool {
-        self.record_count() > 0 || self.settings > 0
+    fn has_user_data(&self) -> bool {
+        self.record_count() > 0 || self.meaningful_settings > 0
     }
 }
 
@@ -111,13 +115,21 @@ fn inspect_db_file(path: &Path) -> Result<DbCounts, String> {
             .map(|a| a.len())
             .ok_or_else(|| format!("数据库缺少数组字段 {key}"))
     };
+    let settings_arr = val
+        .get("settings")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "数据库缺少数组字段 settings".to_string())?;
+    let meaningful_settings = settings_arr
+        .iter()
+        .filter(|row| row.get("key").and_then(|k| k.as_str()) != Some("lastSeenVersion"))
+        .count();
     Ok(DbCounts {
         projects: arr_len("projects")?,
         tasks: arr_len("tasks")?,
         entries: arr_len("timeEntries")?,
         sessions: arr_len("focusSessions")?,
         events: arr_len("events")?,
-        settings: arr_len("settings")?,
+        meaningful_settings,
     })
 }
 
@@ -292,6 +304,71 @@ fn remove_pending_marker(default_dir: &Path) {
     let _ = fs::remove_file(default_dir.join(LEGACY_MIGRATION_PENDING_FILE));
 }
 
+fn allocate_backup_dir(default_dir: &Path) -> PathBuf {
+    let base = now_ms();
+    for offset in 0..1000u128 {
+        let cand = default_dir.join(format!("{LEGACY_BACKUP_PREFIX}{}", base + offset));
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    default_dir.join(format!("{LEGACY_BACKUP_PREFIX}{}-extra", base))
+}
+
+fn find_backup_leveldb_source(default_dir: &Path) -> Option<(PathBuf, LegacyLevelDbSource)> {
+    let entries = fs::read_dir(default_dir).ok()?;
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with(LEGACY_BACKUP_PREFIX))
+                    .unwrap_or(false)
+        })
+        .collect();
+    // Prefer newest backup first
+    dirs.sort();
+    dirs.reverse();
+    for backup_dir in dirs {
+        let ldb = backup_dir.join("IndexedDB").join("legacy.leveldb");
+        if !ldb.is_dir() || !ldb.join("CURRENT").is_file() {
+            continue;
+        }
+        let Ok(info) = inspect_leveldb_dir(&ldb) else {
+            continue;
+        };
+        if info.databases.is_empty() {
+            continue;
+        }
+        let blob_cand = backup_dir.join("IndexedDB").join("legacy.blob");
+        let blob_dir = if blob_cand.is_dir() {
+            Some(blob_cand)
+        } else {
+            None
+        };
+        return Some((
+            backup_dir,
+            LegacyLevelDbSource {
+                leveldb_dir: ldb,
+                blob_dir,
+            },
+        ));
+    }
+    None
+}
+
+fn clear_stale_quota_manager(webview_default_dir: &Path) {
+    let web_storage = webview_default_dir.join("WebStorage");
+    for qname in ["QuotaManager", "QuotaManager-journal"] {
+        let qp = web_storage.join(qname);
+        if qp.is_file() {
+            let _ = fs::remove_file(qp);
+        }
+    }
+}
+
 fn complete_pending_cleanup(
     default_dir: &Path,
     target_dir: &Path,
@@ -299,13 +376,16 @@ fn complete_pending_cleanup(
     counts: DbCounts,
 ) -> LegacyMigrationReport {
     let backup_path = Path::new(&pending.backup_dir);
-    if backup_path.exists() {
+    if !pending.backup_dir.trim().is_empty() && backup_path.exists() {
         let _ = fs::remove_dir_all(backup_path);
     }
     remove_pending_marker(default_dir);
     cleanup_legacy_backups_in_dir(default_dir);
-    let legacy_path = Path::new(&pending.legacy_dir);
-    let cleaned_legacy_dir = remove_legacy_dir_best_effort(legacy_path);
+    let cleaned_legacy_dir = if pending.legacy_dir.trim().is_empty() {
+        false
+    } else {
+        remove_legacy_dir_best_effort(Path::new(&pending.legacy_dir))
+    };
 
     LegacyMigrationReport {
         status: "migrated".to_string(),
@@ -322,10 +402,9 @@ fn complete_pending_cleanup(
     }
 }
 
-fn is_empty_guard_tripped(legacy_leveldb_bytes: u64, counts: DbCounts) -> bool {
-    legacy_leveldb_bytes > LEGACY_NON_EMPTY_GUARD_BYTES
-        && counts.record_count() == 0
-        && counts.settings == 0
+fn is_empty_guard_tripped(pending: &LegacyMigrationPending, counts: DbCounts) -> bool {
+    (pending.expected_non_empty || pending.legacy_leveldb_bytes > LEGACY_NON_EMPTY_GUARD_BYTES)
+        && !counts.has_user_data()
 }
 
 fn copy_validated_window_state(src: &Path, target_dir: &Path) {
@@ -341,191 +420,39 @@ fn copy_validated_window_state(src: &Path, target_dir: &Path) {
     }
 }
 
-pub fn prepare_legacy_migration_in_dirs(
+#[allow(clippy::too_many_arguments)]
+fn stage_leveldb_migration(
     default_dir: &Path,
     target_dir: &Path,
-    legacy_dir: Option<&Path>,
+    src: &LegacyLevelDbSource,
+    legacy_dir_to_clean: Option<&Path>,
+    window_state_src: Option<&Path>,
     webview_default_dir: &Path,
     origin_prefix: &str,
+    had_empty_target_stub: bool,
 ) -> LegacyMigrationStartupState {
-    let _ = fs::create_dir_all(default_dir);
-    let _ = fs::create_dir_all(target_dir);
-
-    // 1. Crash recovery for a previously staged migration
-    if let Some(pending) = load_pending_marker(default_dir) {
-        let db_path = target_dir.join(DB_FILE_NAME);
-        if let Ok(counts) = inspect_db_file(&db_path) {
-            if !is_empty_guard_tripped(pending.legacy_leveldb_bytes, counts) {
-                return LegacyMigrationStartupState::ImmediateReport(complete_pending_cleanup(
-                    default_dir,
-                    target_dir,
-                    &pending,
-                    counts,
-                ));
-            }
-        }
-        return LegacyMigrationStartupState::Pending(pending);
-    }
-
-    let Some(legacy_dir) = legacy_dir else {
-        return LegacyMigrationStartupState::None;
-    };
-    if !legacy_dir.is_dir() {
-        return LegacyMigrationStartupState::None;
-    }
-
     let target_db = target_dir.join(DB_FILE_NAME);
-    let target_counts = inspect_db_file(&target_db).ok();
-    let target_has_data = target_counts.map(|c| c.has_any_data()).unwrap_or(false);
-    let legacy_leveldb = find_legacy_leveldb_source(legacy_dir);
-    let legacy_json = legacy_dir.join(DB_FILE_NAME);
-    let legacy_json_counts = if legacy_json.is_file() {
-        inspect_db_file(&legacy_json).ok()
-    } else {
-        None
-    };
-    let legacy_json_has_data = legacy_json_counts.map(|c| c.has_any_data()).unwrap_or(false);
-
-    // 2. Existing Tauri DB protection
-    if target_has_data {
-        if legacy_leveldb.is_none() && !legacy_json.is_file() {
-            let cleaned = remove_legacy_dir_best_effort(legacy_dir);
-            return LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
-                status: "cleaned_cache".to_string(),
-                migrated: false,
-                cleaned_legacy_dir: cleaned,
-                target_dir: clean_display_path(target_dir),
-                projects_count: 0,
-                tasks_count: 0,
-                entries_count: 0,
-                sessions_count: 0,
-                events_count: 0,
-                backup_path: None,
-                message: None,
-            });
-        }
-        return LegacyMigrationStartupState::None;
-    }
-
-    // 3. Direct legacy JSON edge case (if a JSON DB exists directly inside legacy_dir)
-    if legacy_json_has_data {
-        let backup_dir = default_dir.join(format!("{LEGACY_BACKUP_PREFIX}{}", now_ms()));
-        let backup_result = (|| -> Result<(), String> {
-            fs::create_dir_all(&backup_dir).map_err(|e| format!("创建备份目录失败：{e}"))?;
-            copy_file_verified(&legacy_json, &backup_dir.join(DB_FILE_NAME))?;
-            let ws = legacy_dir.join("window-state.json");
-            if ws.is_file() {
-                copy_file_verified(&ws, &backup_dir.join("window-state.json"))?;
-            }
-            if target_db.is_file() {
-                copy_file_verified(&target_db, &backup_dir.join("previous-target-db.json"))?;
-            }
-            Ok(())
-        })();
-        if let Err(err) = backup_result {
-            let _ = fs::remove_dir_all(&backup_dir);
-            return LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
-                status: "failed".to_string(),
-                migrated: false,
-                cleaned_legacy_dir: false,
-                target_dir: clean_display_path(target_dir),
-                projects_count: 0,
-                tasks_count: 0,
-                entries_count: 0,
-                sessions_count: 0,
-                events_count: 0,
-                backup_path: None,
-                message: Some(err),
-            });
-        }
-
-        let copy_result = (|| -> Result<DbCounts, String> {
-            let bytes = fs::read(backup_dir.join(DB_FILE_NAME))
-                .map_err(|e| format!("读取备份数据库失败：{e}"))?;
-            atomic_write_bytes(&target_db, &bytes)?;
-            let dst_len = fs::metadata(&target_db)
-                .map_err(|e| format!("校验目标数据库失败：{e}"))?
-                .len();
-            if dst_len != bytes.len() as u64 {
-                return Err("目标数据库大小校验不一致".to_string());
-            }
-            copy_validated_window_state(&backup_dir.join("window-state.json"), target_dir);
-            inspect_db_file(&target_db)
-        })();
-        return match copy_result {
-            Ok(counts) => {
-                let _ = fs::remove_dir_all(&backup_dir);
-                cleanup_legacy_backups_in_dir(default_dir);
-                let cleaned = remove_legacy_dir_best_effort(legacy_dir);
-                LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
-                    status: "migrated".to_string(),
-                    migrated: true,
-                    cleaned_legacy_dir: cleaned,
-                    target_dir: clean_display_path(target_dir),
-                    projects_count: counts.projects,
-                    tasks_count: counts.tasks,
-                    entries_count: counts.entries,
-                    sessions_count: counts.sessions,
-                    events_count: counts.events,
-                    backup_path: None,
-                    message: None,
-                })
-            }
-            Err(err) => LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
-                status: "failed".to_string(),
-                migrated: false,
-                cleaned_legacy_dir: false,
-                target_dir: clean_display_path(target_dir),
-                projects_count: 0,
-                tasks_count: 0,
-                entries_count: 0,
-                sessions_count: 0,
-                events_count: 0,
-                backup_path: Some(clean_display_path(&backup_dir)),
-                message: Some(err),
-            }),
-        };
-    }
-
-    // 4. Standard Electron 1.0.3 IndexedDB LevelDB path
-    let Some(src) = legacy_leveldb else {
-        let cleaned = remove_legacy_dir_best_effort(legacy_dir);
-        return LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
-            status: "cleaned_cache".to_string(),
-            migrated: false,
-            cleaned_legacy_dir: cleaned,
-            target_dir: clean_display_path(target_dir),
-            projects_count: 0,
-            tasks_count: 0,
-            entries_count: 0,
-            sessions_count: 0,
-            events_count: 0,
-            backup_path: None,
-            message: None,
-        });
-    };
-
-    // Phase 1: Backup first and verify every copied byte
-    let backup_dir = default_dir.join(format!("{LEGACY_BACKUP_PREFIX}{}", now_ms()));
+    let backup_dir = allocate_backup_dir(default_dir);
     let backup_idb_dir = backup_dir.join("IndexedDB").join("legacy.leveldb");
     let backup_blob_dir = backup_dir.join("IndexedDB").join("legacy.blob");
     let backup_ws = backup_dir.join("window-state.json");
     let webview_idb_root = webview_default_dir.join("IndexedDB");
     let target_leveldb = webview_idb_root.join(format!("{origin_prefix}.indexeddb.leveldb"));
     let target_blob = webview_idb_root.join(format!("{origin_prefix}.indexeddb.blob"));
-    let had_empty_target_stub = target_db.is_file() && !target_has_data;
 
+    // Phase 1: Backup untouched source LevelDB first and verify every copied byte
     let backup_result = (|| -> Result<u64, String> {
         fs::create_dir_all(&backup_dir).map_err(|e| format!("创建备份目录失败：{e}"))?;
         let leveldb_bytes = copy_dir_verified(&src.leveldb_dir, &backup_idb_dir, true)?;
         if let Some(blob) = &src.blob_dir {
             copy_dir_verified(blob, &backup_blob_dir, false)?;
         }
-        let ws = legacy_dir.join("window-state.json");
-        if ws.is_file() {
-            copy_file_verified(&ws, &backup_ws)?;
+        if let Some(ws) = window_state_src {
+            if ws.is_file() {
+                copy_file_verified(ws, &backup_ws)?;
+            }
         }
-        if had_empty_target_stub {
+        if had_empty_target_stub && target_db.is_file() {
             copy_file_verified(&target_db, &backup_dir.join("previous-target-db.json"))?;
         }
         if target_leveldb.is_dir() {
@@ -554,10 +481,10 @@ pub fn prepare_legacy_migration_in_dirs(
         }
     };
 
-    // Phase 2: Copy verified backup into WebView2 IndexedDB & target data dir
-    let stage_result = (|| -> Result<(), String> {
+    // Phase 2: Copy verified backup into WebView2 IndexedDB and re-key Chromium origin metadata
+    let stage_result = (|| -> Result<bool, String> {
         copy_validated_window_state(&backup_ws, target_dir);
-        if had_empty_target_stub {
+        if had_empty_target_stub && target_db.is_file() {
             fs::remove_file(&target_db).map_err(|e| format!("移除空白占位数据库失败：{e}"))?;
         }
         if target_leveldb.exists() {
@@ -565,6 +492,8 @@ pub fn prepare_legacy_migration_in_dirs(
                 .map_err(|e| format!("清理旧 WebView2 IndexedDB 失败：{e}"))?;
         }
         copy_dir_verified(&backup_idb_dir, &target_leveldb, true)?;
+
+        let rekey = rekey_leveldb_origin(&target_leveldb, origin_prefix, false)?;
 
         if backup_blob_dir.is_dir() {
             if target_blob.exists() {
@@ -574,37 +503,37 @@ pub fn prepare_legacy_migration_in_dirs(
             copy_dir_verified(&backup_blob_dir, &target_blob, false)?;
         }
 
-        let web_storage = webview_default_dir.join("WebStorage");
-        for qname in ["QuotaManager", "QuotaManager-journal"] {
-            let qp = web_storage.join(qname);
-            if qp.is_file() {
-                let _ = fs::remove_file(qp);
-            }
-        }
-        Ok(())
+        clear_stale_quota_manager(webview_default_dir);
+        Ok(rekey.had_timerecoder_db || rekey.had_any_database)
     })();
 
-    if let Err(err) = stage_result {
-        return LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
-            status: "failed".to_string(),
-            migrated: false,
-            cleaned_legacy_dir: false,
-            target_dir: clean_display_path(target_dir),
-            projects_count: 0,
-            tasks_count: 0,
-            entries_count: 0,
-            sessions_count: 0,
-            events_count: 0,
-            backup_path: Some(clean_display_path(&backup_dir)),
-            message: Some(err),
-        });
-    }
+    let has_known_db = match stage_result {
+        Ok(flag) => flag,
+        Err(err) => {
+            return LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
+                status: "failed".to_string(),
+                migrated: false,
+                cleaned_legacy_dir: false,
+                target_dir: clean_display_path(target_dir),
+                projects_count: 0,
+                tasks_count: 0,
+                entries_count: 0,
+                sessions_count: 0,
+                events_count: 0,
+                backup_path: Some(clean_display_path(&backup_dir)),
+                message: Some(err),
+            });
+        }
+    };
 
     let pending = LegacyMigrationPending {
         backup_dir: clean_display_path(&backup_dir),
-        legacy_dir: clean_display_path(legacy_dir),
+        legacy_dir: legacy_dir_to_clean
+            .map(clean_display_path)
+            .unwrap_or_default(),
         target_dir: clean_display_path(target_dir),
         legacy_leveldb_bytes,
+        expected_non_empty: has_known_db,
         started_at: now_ms(),
     };
     if let Err(err) = save_pending_marker(default_dir, &pending) {
@@ -624,6 +553,330 @@ pub fn prepare_legacy_migration_in_dirs(
     }
 
     LegacyMigrationStartupState::Pending(pending)
+}
+
+fn rescue_orphan_webview_leveldb(
+    default_dir: &Path,
+    target_dir: &Path,
+    webview_default_dir: &Path,
+    origin_prefix: &str,
+    had_empty_target_stub: bool,
+) -> Option<LegacyMigrationStartupState> {
+    let target_db = target_dir.join(DB_FILE_NAME);
+    let webview_idb_root = webview_default_dir.join("IndexedDB");
+    let target_leveldb = webview_idb_root.join(format!("{origin_prefix}.indexeddb.leveldb"));
+    let target_blob = webview_idb_root.join(format!("{origin_prefix}.indexeddb.blob"));
+
+    if !target_leveldb.is_dir() || !target_leveldb.join("CURRENT").is_file() {
+        return None;
+    }
+    let inspection = inspect_leveldb_dir(&target_leveldb).ok()?;
+    if !inspection.has_orphan_legacy_db(origin_prefix, LEGACY_TARGET_DB_NAME) {
+        return None;
+    }
+
+    let backup_dir = allocate_backup_dir(default_dir);
+    let backup_idb_dir = backup_dir.join("IndexedDB").join("legacy.leveldb");
+    let backup_blob_dir = backup_dir.join("IndexedDB").join("legacy.blob");
+
+    let backup_result = (|| -> Result<u64, String> {
+        fs::create_dir_all(&backup_dir).map_err(|e| format!("创建抢救备份目录失败：{e}"))?;
+        let bytes = copy_dir_verified(&target_leveldb, &backup_idb_dir, true)?;
+        if target_blob.is_dir() {
+            copy_dir_verified(&target_blob, &backup_blob_dir, false)?;
+        }
+        if had_empty_target_stub && target_db.is_file() {
+            copy_file_verified(&target_db, &backup_dir.join("previous-target-db.json"))?;
+        }
+        Ok(bytes)
+    })();
+
+    let legacy_leveldb_bytes = match backup_result {
+        Ok(n) => n,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&backup_dir);
+            return Some(LegacyMigrationStartupState::ImmediateReport(
+                LegacyMigrationReport {
+                    status: "failed".to_string(),
+                    migrated: false,
+                    cleaned_legacy_dir: false,
+                    target_dir: clean_display_path(target_dir),
+                    projects_count: 0,
+                    tasks_count: 0,
+                    entries_count: 0,
+                    sessions_count: 0,
+                    events_count: 0,
+                    backup_path: None,
+                    message: Some(err),
+                },
+            ));
+        }
+    };
+
+    let rescue_result = (|| -> Result<(), String> {
+        if had_empty_target_stub && target_db.is_file() {
+            fs::remove_file(&target_db).map_err(|e| format!("移除空白占位数据库失败：{e}"))?;
+        }
+        rekey_leveldb_origin(&target_leveldb, origin_prefix, true)?;
+        clear_stale_quota_manager(webview_default_dir);
+        Ok(())
+    })();
+
+    if let Err(err) = rescue_result {
+        return Some(LegacyMigrationStartupState::ImmediateReport(
+            LegacyMigrationReport {
+                status: "failed".to_string(),
+                migrated: false,
+                cleaned_legacy_dir: false,
+                target_dir: clean_display_path(target_dir),
+                projects_count: 0,
+                tasks_count: 0,
+                entries_count: 0,
+                sessions_count: 0,
+                events_count: 0,
+                backup_path: Some(clean_display_path(&backup_dir)),
+                message: Some(err),
+            },
+        ));
+    }
+
+    let pending = LegacyMigrationPending {
+        backup_dir: clean_display_path(&backup_dir),
+        legacy_dir: String::new(),
+        target_dir: clean_display_path(target_dir),
+        legacy_leveldb_bytes,
+        expected_non_empty: true,
+        started_at: now_ms(),
+    };
+    if let Err(err) = save_pending_marker(default_dir, &pending) {
+        return Some(LegacyMigrationStartupState::ImmediateReport(
+            LegacyMigrationReport {
+                status: "failed".to_string(),
+                migrated: false,
+                cleaned_legacy_dir: false,
+                target_dir: clean_display_path(target_dir),
+                projects_count: 0,
+                tasks_count: 0,
+                entries_count: 0,
+                sessions_count: 0,
+                events_count: 0,
+                backup_path: Some(clean_display_path(&backup_dir)),
+                message: Some(err),
+            },
+        ));
+    }
+
+    Some(LegacyMigrationStartupState::Pending(pending))
+}
+
+pub fn prepare_legacy_migration_in_dirs(
+    default_dir: &Path,
+    target_dir: &Path,
+    legacy_dir: Option<&Path>,
+    webview_default_dir: &Path,
+    origin_prefix: &str,
+) -> LegacyMigrationStartupState {
+    let _ = fs::create_dir_all(default_dir);
+    let _ = fs::create_dir_all(target_dir);
+
+    // 1. Crash recovery for a previously staged migration
+    if let Some(pending) = load_pending_marker(default_dir) {
+        let db_path = target_dir.join(DB_FILE_NAME);
+        if let Ok(counts) = inspect_db_file(&db_path) {
+            if !is_empty_guard_tripped(&pending, counts) {
+                return LegacyMigrationStartupState::ImmediateReport(complete_pending_cleanup(
+                    default_dir,
+                    target_dir,
+                    &pending,
+                    counts,
+                ));
+            }
+        }
+        return LegacyMigrationStartupState::Pending(pending);
+    }
+
+    let target_db = target_dir.join(DB_FILE_NAME);
+    let target_counts = inspect_db_file(&target_db).ok();
+    let target_has_data = target_counts.map(|c| c.has_user_data()).unwrap_or(false);
+    let had_empty_target_stub = target_db.is_file() && !target_has_data;
+    let legacy_dir = legacy_dir.filter(|p| p.is_dir());
+
+    // 2. Existing Tauri DB protection
+    if target_has_data {
+        if let Some(legacy_dir) = legacy_dir {
+            let legacy_leveldb = find_legacy_leveldb_source(legacy_dir);
+            let legacy_json = legacy_dir.join(DB_FILE_NAME);
+            if legacy_leveldb.is_none() && !legacy_json.is_file() {
+                let cleaned = remove_legacy_dir_best_effort(legacy_dir);
+                return LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
+                    status: "cleaned_cache".to_string(),
+                    migrated: false,
+                    cleaned_legacy_dir: cleaned,
+                    target_dir: clean_display_path(target_dir),
+                    projects_count: 0,
+                    tasks_count: 0,
+                    entries_count: 0,
+                    sessions_count: 0,
+                    events_count: 0,
+                    backup_path: None,
+                    message: None,
+                });
+            }
+        }
+        return LegacyMigrationStartupState::None;
+    }
+
+    // 3. Priority 1: Live legacy Electron directory (%APPDATA%\timerecoder)
+    let mut cleaned_empty_legacy_cache = false;
+    if let Some(legacy_dir) = legacy_dir {
+        let legacy_json = legacy_dir.join(DB_FILE_NAME);
+        let legacy_json_has_data = if legacy_json.is_file() {
+            inspect_db_file(&legacy_json)
+                .map(|c| c.has_user_data())
+                .unwrap_or(false)
+        } else {
+            false
+        };
+
+        if legacy_json_has_data {
+            let backup_dir = allocate_backup_dir(default_dir);
+            let backup_result = (|| -> Result<(), String> {
+                fs::create_dir_all(&backup_dir).map_err(|e| format!("创建备份目录失败：{e}"))?;
+                copy_file_verified(&legacy_json, &backup_dir.join(DB_FILE_NAME))?;
+                let ws = legacy_dir.join("window-state.json");
+                if ws.is_file() {
+                    copy_file_verified(&ws, &backup_dir.join("window-state.json"))?;
+                }
+                if target_db.is_file() {
+                    copy_file_verified(&target_db, &backup_dir.join("previous-target-db.json"))?;
+                }
+                Ok(())
+            })();
+            if let Err(err) = backup_result {
+                let _ = fs::remove_dir_all(&backup_dir);
+                return LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
+                    status: "failed".to_string(),
+                    migrated: false,
+                    cleaned_legacy_dir: false,
+                    target_dir: clean_display_path(target_dir),
+                    projects_count: 0,
+                    tasks_count: 0,
+                    entries_count: 0,
+                    sessions_count: 0,
+                    events_count: 0,
+                    backup_path: None,
+                    message: Some(err),
+                });
+            }
+
+            let copy_result = (|| -> Result<DbCounts, String> {
+                let bytes = fs::read(backup_dir.join(DB_FILE_NAME))
+                    .map_err(|e| format!("读取备份数据库失败：{e}"))?;
+                atomic_write_bytes(&target_db, &bytes)?;
+                let dst_len = fs::metadata(&target_db)
+                    .map_err(|e| format!("校验目标数据库失败：{e}"))?
+                    .len();
+                if dst_len != bytes.len() as u64 {
+                    return Err("目标数据库大小校验不一致".to_string());
+                }
+                copy_validated_window_state(&backup_dir.join("window-state.json"), target_dir);
+                inspect_db_file(&target_db)
+            })();
+            return match copy_result {
+                Ok(counts) => {
+                    let _ = fs::remove_dir_all(&backup_dir);
+                    cleanup_legacy_backups_in_dir(default_dir);
+                    let cleaned = remove_legacy_dir_best_effort(legacy_dir);
+                    LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
+                        status: "migrated".to_string(),
+                        migrated: true,
+                        cleaned_legacy_dir: cleaned,
+                        target_dir: clean_display_path(target_dir),
+                        projects_count: counts.projects,
+                        tasks_count: counts.tasks,
+                        entries_count: counts.entries,
+                        sessions_count: counts.sessions,
+                        events_count: counts.events,
+                        backup_path: None,
+                        message: None,
+                    })
+                }
+                Err(err) => LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
+                    status: "failed".to_string(),
+                    migrated: false,
+                    cleaned_legacy_dir: false,
+                    target_dir: clean_display_path(target_dir),
+                    projects_count: 0,
+                    tasks_count: 0,
+                    entries_count: 0,
+                    sessions_count: 0,
+                    events_count: 0,
+                    backup_path: Some(clean_display_path(&backup_dir)),
+                    message: Some(err),
+                }),
+            };
+        }
+
+        if let Some(src) = find_legacy_leveldb_source(legacy_dir) {
+            let ws = legacy_dir.join("window-state.json");
+            return stage_leveldb_migration(
+                default_dir,
+                target_dir,
+                &src,
+                Some(legacy_dir),
+                Some(&ws),
+                webview_default_dir,
+                origin_prefix,
+                had_empty_target_stub,
+            );
+        }
+
+        cleaned_empty_legacy_cache = remove_legacy_dir_best_effort(legacy_dir);
+    }
+
+    // 4. Priority 2: Recover from a previously preserved .legacy-migration-backup-* snapshot
+    if let Some((prev_backup_dir, src)) = find_backup_leveldb_source(default_dir) {
+        let ws = prev_backup_dir.join("window-state.json");
+        return stage_leveldb_migration(
+            default_dir,
+            target_dir,
+            &src,
+            None,
+            Some(&ws),
+            webview_default_dir,
+            origin_prefix,
+            had_empty_target_stub,
+        );
+    }
+
+    // 5. Priority 3: Rescue orphaned file__0@1 DB left inside EBWebView after buggy v1.0.4
+    if let Some(rescued) = rescue_orphan_webview_leveldb(
+        default_dir,
+        target_dir,
+        webview_default_dir,
+        origin_prefix,
+        had_empty_target_stub,
+    ) {
+        return rescued;
+    }
+
+    if cleaned_empty_legacy_cache {
+        return LegacyMigrationStartupState::ImmediateReport(LegacyMigrationReport {
+            status: "cleaned_cache".to_string(),
+            migrated: false,
+            cleaned_legacy_dir: true,
+            target_dir: clean_display_path(target_dir),
+            projects_count: 0,
+            tasks_count: 0,
+            entries_count: 0,
+            sessions_count: 0,
+            events_count: 0,
+            backup_path: None,
+            message: None,
+        });
+    }
+
+    LegacyMigrationStartupState::None
 }
 
 pub fn finalize_legacy_migration_in_dirs(
@@ -661,7 +914,7 @@ pub fn finalize_legacy_migration_in_dirs(
         }
     };
 
-    if is_empty_guard_tripped(pending.legacy_leveldb_bytes, counts) {
+    if is_empty_guard_tripped(&pending, counts) {
         remove_pending_marker(default_dir);
         return LegacyMigrationReport {
             status: "kept_backup".to_string(),
@@ -674,7 +927,7 @@ pub fn finalize_legacy_migration_in_dirs(
             sessions_count: counts.sessions,
             events_count: counts.events,
             backup_path: Some(pending.backup_dir),
-            message: Some("旧版 IndexedDB 体积较大但导出结果为空，已保留备份以便手动恢复".to_string()),
+            message: Some("旧版 IndexedDB 检测到历史数据但导出结果为空，已保留备份以便恢复".to_string()),
         };
     }
 
@@ -1345,6 +1598,7 @@ mod tests {
             legacy_dir: clean_display_path(&legacy_dir),
             target_dir: clean_display_path(&default_dir),
             legacy_leveldb_bytes: 50_000,
+            expected_non_empty: true,
             started_at: 12345,
         };
         save_pending_marker(&default_dir, &pending).unwrap();
@@ -1363,6 +1617,275 @@ mod tests {
         assert!(!backup_dir.exists());
         assert!(!legacy_dir.exists());
         assert!(!default_dir.join(LEGACY_MIGRATION_PENDING_FILE).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn test_push_varint(out: &mut Vec<u8>, mut v: u64) {
+        while v >= 0x80 {
+            out.push(((v as u8) & 0x7f) | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+
+    fn test_wal_record(payload: &[u8]) -> Vec<u8> {
+        let mut crc_in = Vec::with_capacity(1 + payload.len());
+        crc_in.push(1u8);
+        crc_in.extend_from_slice(payload);
+        let mut crc: u32 = 0xffff_ffff;
+        for &b in &crc_in {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0x82f6_3b78
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        let masked = (!crc).rotate_right(15).wrapping_add(0xa282_ead8);
+        let mut out = Vec::with_capacity(7 + payload.len());
+        out.extend_from_slice(&masked.to_le_bytes());
+        out.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+        out.push(1u8);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn test_write_batch(seq: u64, puts: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&seq.to_le_bytes());
+        out.extend_from_slice(&(puts.len() as u32).to_le_bytes());
+        for &(k, v) in puts {
+            out.push(1u8);
+            test_push_varint(&mut out, k.len() as u64);
+            out.extend_from_slice(k);
+            test_push_varint(&mut out, v.len() as u64);
+            out.extend_from_slice(v);
+        }
+        out
+    }
+
+    fn seed_chromium_leveldb_at(ldb_dir: &Path, origin_db_pairs: &[(&str, &str, u8)]) {
+        fs::create_dir_all(ldb_dir).unwrap();
+        fs::write(ldb_dir.join("CURRENT"), b"MANIFEST-000001\n").unwrap();
+        let mut edit = Vec::new();
+        edit.push(1);
+        test_push_varint(&mut edit, 8);
+        edit.extend_from_slice(b"idb_cmp1");
+        edit.push(2);
+        test_push_varint(&mut edit, 0);
+        edit.push(3);
+        test_push_varint(&mut edit, 2);
+        edit.push(4);
+        test_push_varint(&mut edit, 0);
+        fs::write(ldb_dir.join("MANIFEST-000001"), test_wal_record(&edit)).unwrap();
+
+        let mut wal = Vec::new();
+        let mut seq = 4u64;
+        for &(origin, db_name, db_id) in origin_db_pairs {
+            let key = crate::leveldb_rekey::encode_database_name_key(origin, db_name);
+            let id_buf = [db_id];
+            wal.extend_from_slice(&test_wal_record(&test_write_batch(seq, &[(&key, &id_buf)])));
+            seq += 5;
+        }
+        fs::write(ldb_dir.join("000003.log"), &wal).unwrap();
+    }
+
+    #[test]
+    fn legacy_leveldb_staging_rekeys_origin_inside_copied_leveldb() {
+        let root = make_temp_dir("legacy-rekey-stage");
+        let default_dir = root.join("default");
+        let legacy_dir = root.join("timerecoder");
+        let webview_default = root.join("webview");
+        let src_ldb = legacy_dir.join("IndexedDB").join("file__0.indexeddb.leveldb");
+        seed_chromium_leveldb_at(&src_ldb, &[("file__0@1", "TimeRecoder", 1)]);
+
+        let state = prepare_legacy_migration_in_dirs(
+            &default_dir,
+            &default_dir,
+            Some(&legacy_dir),
+            &webview_default,
+            "http_tauri.localhost_0",
+        );
+        let backup_dir = match &state {
+            LegacyMigrationStartupState::Pending(p) => PathBuf::from(&p.backup_dir),
+            other => panic!("expected Pending state, got {:?}", other),
+        };
+
+        // Target LevelDB in EBWebView must now map http_tauri.localhost_0@1 -> db_id 1
+        let target_ldb = webview_default
+            .join("IndexedDB")
+            .join("http_tauri.localhost_0.indexeddb.leveldb");
+        let target_info = crate::leveldb_rekey::inspect_leveldb_dir(&target_ldb).unwrap();
+        assert_eq!(target_info.databases.len(), 1);
+        assert_eq!(target_info.databases[0].origin, "http_tauri.localhost_0@1");
+        assert_eq!(target_info.databases[0].db_name, "TimeRecoder");
+        assert_eq!(target_info.databases[0].db_id_bytes, vec![1]);
+
+        // Backup must remain untouched original file__0@1
+        let backup_info =
+            crate::leveldb_rekey::inspect_leveldb_dir(&backup_dir.join("IndexedDB").join("legacy.leveldb"))
+                .unwrap();
+        assert_eq!(backup_info.databases.len(), 1);
+        assert_eq!(backup_info.databases[0].origin, "file__0@1");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn small_legacy_db_under_24kb_still_trips_empty_guard_when_export_is_empty() {
+        let root = make_temp_dir("legacy-small-guard");
+        let default_dir = root.join("default");
+        let legacy_dir = root.join("timerecoder");
+        let webview_default = root.join("webview");
+        let src_ldb = legacy_dir.join("IndexedDB").join("file__0.indexeddb.leveldb");
+        seed_chromium_leveldb_at(&src_ldb, &[("file__0@1", "TimeRecoder", 1)]);
+
+        let state = prepare_legacy_migration_in_dirs(
+            &default_dir,
+            &default_dir,
+            Some(&legacy_dir),
+            &webview_default,
+            "http_tauri.localhost_0",
+        );
+        let backup_dir = match &state {
+            LegacyMigrationStartupState::Pending(p) => PathBuf::from(&p.backup_dir),
+            other => panic!("expected Pending state, got {:?}", other),
+        };
+
+        // Simulate empty export from a tiny (< 1 KB) real TimeRecoder LevelDB
+        let empty_db = r#"{"version":2,"projects":[],"tasks":[],"timeEntries":[],"focusSessions":[],"events":[],"settings":[]}"#;
+        fs::write(default_dir.join(DB_FILE_NAME), empty_db).unwrap();
+
+        let report = finalize_legacy_migration_in_dirs(&default_dir, &default_dir, state);
+        assert_eq!(report.status, "kept_backup");
+        assert!(!report.migrated);
+        assert!(!report.cleaned_legacy_dir);
+        assert!(backup_dir.exists());
+        assert!(legacy_dir.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn last_seen_version_only_stub_does_not_block_legacy_migration() {
+        let root = make_temp_dir("legacy-last-seen-stub");
+        let default_dir = root.join("default");
+        let legacy_dir = root.join("timerecoder");
+        let webview_default = root.join("webview");
+        fs::create_dir_all(&default_dir).unwrap();
+        let metadata_only = r#"{"version":2,"projects":[],"tasks":[],"timeEntries":[],"focusSessions":[],"events":[],"settings":[{"key":"lastSeenVersion","value":"1.0.4"}]}"#;
+        fs::write(default_dir.join(DB_FILE_NAME), metadata_only).unwrap();
+        seed_chromium_leveldb_at(
+            &legacy_dir.join("IndexedDB").join("file__0.indexeddb.leveldb"),
+            &[("file__0@1", "TimeRecoder", 1)],
+        );
+
+        let state = prepare_legacy_migration_in_dirs(
+            &default_dir,
+            &default_dir,
+            Some(&legacy_dir),
+            &webview_default,
+            "http_tauri.localhost_0",
+        );
+        assert!(matches!(state, LegacyMigrationStartupState::Pending(_)));
+        assert!(!default_dir.join(DB_FILE_NAME).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rescues_legacy_data_from_previous_backup_when_legacy_dir_missing() {
+        let root = make_temp_dir("legacy-rescue-backup");
+        let default_dir = root.join("default");
+        let webview_default = root.join("webview");
+        fs::create_dir_all(&default_dir).unwrap();
+        let metadata_only = r#"{"version":2,"projects":[],"tasks":[],"timeEntries":[],"focusSessions":[],"events":[],"settings":[{"key":"lastSeenVersion","value":"1.0.4"}]}"#;
+        fs::write(default_dir.join(DB_FILE_NAME), metadata_only).unwrap();
+
+        let prev_backup = default_dir.join(format!("{LEGACY_BACKUP_PREFIX}99999"));
+        seed_chromium_leveldb_at(
+            &prev_backup.join("IndexedDB").join("legacy.leveldb"),
+            &[("file__0@1", "TimeRecoder", 1)],
+        );
+
+        let state = prepare_legacy_migration_in_dirs(
+            &default_dir,
+            &default_dir,
+            None,
+            &webview_default,
+            "http_tauri.localhost_0",
+        );
+        assert!(matches!(state, LegacyMigrationStartupState::Pending(_)));
+        let target_ldb = webview_default
+            .join("IndexedDB")
+            .join("http_tauri.localhost_0.indexeddb.leveldb");
+        let info = crate::leveldb_rekey::inspect_leveldb_dir(&target_ldb).unwrap();
+        assert_eq!(info.databases.len(), 1);
+        assert_eq!(info.databases[0].origin, "http_tauri.localhost_0@1");
+        assert_eq!(info.databases[0].db_id_bytes, vec![1]);
+
+        let hydrated = r#"{"version":2,"projects":[{"id":1}],"tasks":[],"timeEntries":[],"focusSessions":[],"events":[],"settings":[]}"#;
+        fs::write(default_dir.join(DB_FILE_NAME), hydrated).unwrap();
+        let report = finalize_legacy_migration_in_dirs(&default_dir, &default_dir, state);
+        assert_eq!(report.status, "migrated");
+        assert!(report.migrated);
+        assert!(!prev_backup.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rescues_orphaned_file_origin_db_from_webview_leveldb_after_buggy_104() {
+        let root = make_temp_dir("legacy-rescue-orphan");
+        let default_dir = root.join("default");
+        let webview_default = root.join("webview");
+        fs::create_dir_all(&default_dir).unwrap();
+        let metadata_only = r#"{"version":2,"projects":[],"tasks":[],"timeEntries":[],"focusSessions":[],"events":[],"settings":[{"key":"lastSeenVersion","value":"1.0.4"}]}"#;
+        fs::write(default_dir.join(DB_FILE_NAME), metadata_only).unwrap();
+
+        let target_ldb = webview_default
+            .join("IndexedDB")
+            .join("http_tauri.localhost_0.indexeddb.leveldb");
+        seed_chromium_leveldb_at(
+            &target_ldb,
+            &[
+                ("file__0@1", "TimeRecoder", 1),
+                ("http_tauri.localhost_0@1", "TimeRecoder", 2),
+            ],
+        );
+
+        let state = prepare_legacy_migration_in_dirs(
+            &default_dir,
+            &default_dir,
+            None,
+            &webview_default,
+            "http_tauri.localhost_0",
+        );
+        let backup_dir = match &state {
+            LegacyMigrationStartupState::Pending(p) => {
+                assert!(p.legacy_dir.is_empty());
+                PathBuf::from(&p.backup_dir)
+            }
+            other => panic!("expected Pending state, got {:?}", other),
+        };
+        assert!(backup_dir.exists());
+        assert!(!default_dir.join(DB_FILE_NAME).exists());
+
+        let info = crate::leveldb_rekey::inspect_leveldb_dir(&target_ldb).unwrap();
+        assert_eq!(info.databases.len(), 1);
+        assert_eq!(info.databases[0].origin, "http_tauri.localhost_0@1");
+        assert_eq!(info.databases[0].db_id_bytes, vec![1]);
+
+        let hydrated = r#"{"version":2,"projects":[{"id":1,"name":"Rescued"}],"tasks":[],"timeEntries":[],"focusSessions":[],"events":[],"settings":[]}"#;
+        fs::write(default_dir.join(DB_FILE_NAME), hydrated).unwrap();
+        let report = finalize_legacy_migration_in_dirs(&default_dir, &default_dir, state);
+        assert_eq!(report.status, "migrated");
+        assert!(report.migrated);
+        assert!(!backup_dir.exists());
+        assert!(default_dir.join(DB_FILE_NAME).is_file());
 
         let _ = fs::remove_dir_all(&root);
     }

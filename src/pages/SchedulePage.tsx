@@ -3,15 +3,22 @@ import { addDays, format, startOfDay } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
 import {
   CalendarPlus, Check, ChevronLeft, ChevronRight, Download, Eye, EyeOff,
-  PanelRightClose, PanelRightOpen, Pencil, Play, Plus, Trash2, Upload,
+  GripVertical, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, Trash2, Upload,
 } from 'lucide-react'
 import Modal from '../components/Modal'
+import TaskScheduleModal from '../components/TaskScheduleModal'
 import { SplitDuration } from '../components/DataVisuals'
 import { useStore } from '../store/useStore'
 import { useUIStore } from '../store/useUIStore'
 import { showToast } from '../store/useToastStore'
 import { downloadIcs, eventIdentity, parseIcs } from '../domain/ics'
 import { calcCenteredSlotStartMin, calcEventFocusMinutes } from '../domain/scheduleTrigger'
+import {
+  clampTaskDurationMin,
+  findConflictingEvents,
+  findRecommendedSlot,
+  selectUnscheduledTasks,
+} from '../domain/taskScheduling'
 import { CATEGORY_LABEL, fmtDurationShort, fmtTime } from '../domain/time'
 import type { CalendarEvent, EventType, Task } from '../types'
 
@@ -38,6 +45,18 @@ interface DragState {
   deltaMin: number
   startAt: number
   endAt: number
+}
+
+interface TrayDragState {
+  task: Task
+  durMin: number
+  startX: number
+  startY: number
+  clientX: number
+  clientY: number
+  active: boolean
+  dropStartMin: number | null
+  hasConflict: boolean
 }
 
 interface LaidOutEvent {
@@ -91,23 +110,40 @@ export default function SchedulePage() {
   const updateEvent = useStore((s) => s.updateEvent)
   const deleteEvent = useStore((s) => s.deleteEvent)
   const restoreEvent = useStore((s) => s.restoreEvent)
+  const completeTask = useStore((s) => s.completeTask)
   const startFocus = useStore((s) => s.startFocus)
+  const route = useUIStore((s) => s.route)
   const navigate = useUIStore((s) => s.navigate)
 
-  const [day, setDay] = useState(() => startOfDay(Date.now()).getTime())
+  const [day, setDay] = useState(() =>
+    route.type === 'schedule' && typeof route.day === 'number'
+      ? startOfDay(route.day).getTime()
+      : startOfDay(Date.now()).getTime(),
+  )
   const [view, setView] = useState<'day' | '3day' | 'week'>('day')
   const [showActual, setShowActual] = useState(true)
   const [showTray, setShowTray] = useState(true)
   const [editing, setEditing] = useState<CalendarEvent | null>(null)
+  const [schedulingTask, setSchedulingTask] = useState<Task | null>(null)
   const [drag, setDrag] = useState<DragState | null>(null)
+  const [trayDrag, setTrayDrag] = useState<TrayDragState | null>(null)
   const [now, setNow] = useState(Date.now())
   const [importPreview, setImportPreview] = useState<CalendarEvent[] | null>(null)
   const [importSkipped, setImportSkipped] = useState(0)
   const [hoverMin, setHoverMin] = useState<number | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const dragRef = useRef<DragState | null>(null)
+  const trayDragRef = useRef<TrayDragState | null>(null)
+
+  useEffect(() => {
+    if (route.type === 'schedule' && typeof route.day === 'number') {
+      setDay(startOfDay(route.day).getTime())
+      setView('day')
+    }
+  }, [route])
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 60_000)
@@ -137,10 +173,10 @@ export default function SchedulePage() {
     [entries, dayStart, dayEnd],
   )
 
-  const unscheduledTasks = useMemo(() => {
-    const scheduledIds = new Set(events.filter((e) => e.taskId !== undefined).map((e) => e.taskId!))
-    return tasks.filter((t) => t.status !== 'done' && !scheduledIds.has(t.id!)).slice(0, 18)
-  }, [tasks, events])
+  const unscheduledTasks = useMemo(
+    () => selectUnscheduledTasks(tasks, events, now, 24),
+    [tasks, events, now],
+  )
 
   const totalPlannedMin = dayEvents.reduce((s, e) => s + Math.max(0, (e.endAt - e.startAt) / 60_000), 0)
 
@@ -188,6 +224,96 @@ export default function SchedulePage() {
   }, [day, view])
 
   useEffect(() => { dragRef.current = drag }, [drag])
+  useEffect(() => { trayDragRef.current = trayDrag }, [trayDrag])
+
+  useEffect(() => {
+    if (!trayDrag) return
+    const onMove = (e: PointerEvent) => {
+      const cur = trayDragRef.current
+      if (!cur) return
+      const moved = cur.active || Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY) > 5
+      if (!moved) return
+
+      let dropStartMin: number | null = null
+      let hasConflict = false
+      const scrollEl = scrollRef.current
+      const trackEl = trackRef.current
+      if (scrollEl && trackEl) {
+        const sRect = scrollEl.getBoundingClientRect()
+        if (e.clientX >= sRect.left && e.clientX <= sRect.right && e.clientY >= sRect.top && e.clientY <= sRect.bottom) {
+          if (e.clientY - sRect.top < 42) scrollEl.scrollTop -= 14
+          else if (sRect.bottom - e.clientY < 42) scrollEl.scrollTop += 14
+          const tRect = trackEl.getBoundingClientRect()
+          if (e.clientX >= tRect.left - 24 && e.clientX <= tRect.right + 12) {
+            const min = calcCenteredSlotStartMin(
+              e.clientY - tRect.top,
+              PX_PER_MIN,
+              cur.durMin,
+              CREATE_SNAP_MIN,
+            )
+            dropStartMin = min
+            const s = dayStart + min * 60_000
+            const en = Math.min(dayEnd, s + cur.durMin * 60_000)
+            hasConflict = findConflictingEvents(dayEvents, s, en).length > 0
+          }
+        }
+      }
+
+      const next: TrayDragState = {
+        ...cur,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        active: true,
+        dropStartMin,
+        hasConflict,
+      }
+      trayDragRef.current = next
+      setTrayDrag(next)
+    }
+
+    const onUp = async () => {
+      const cur = trayDragRef.current
+      trayDragRef.current = null
+      setTrayDrag(null)
+      if (!cur) return
+      if (!cur.active) {
+        setSchedulingTask(cur.task)
+        return
+      }
+      if (cur.dropStartMin === null) return
+      const startAt = dayStart + cur.dropStartMin * 60_000
+      const endAt = Math.min(dayEnd, startAt + cur.durMin * 60_000)
+      const createdId = await addEvent({
+        title: cur.task.title,
+        type: 'task',
+        taskId: cur.task.id,
+        projectId: cur.task.projectId,
+        startAt,
+        endAt,
+      })
+      showToast(
+        `已将「${cur.task.title}」排入 ${fmtTime(startAt)}–${fmtTime(endAt)}${cur.hasConflict ? '（与已有日程重叠）' : ''}`,
+        {
+          variant: cur.hasConflict ? 'warning' : 'success',
+          action: { label: '撤销', onClick: () => void deleteEvent(createdId) },
+        },
+      )
+    }
+
+    const onCancel = () => {
+      trayDragRef.current = null
+      setTrayDrag(null)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+    }
+  }, [trayDrag !== null, dayStart, dayEnd, dayEvents, addEvent, deleteEvent])
 
   useEffect(() => {
     if (!drag) return
@@ -249,24 +375,45 @@ export default function SchedulePage() {
     setEditing(next)
   }
 
-  const scheduleTask = async (t: Task) => {
-    const durMin = Math.max(15, Math.min(180, t.estimatedMin || 60))
-    const curHour = isViewingToday ? Math.max(new Date().getHours() + 1, 9) : 9
-    let slotStart = dayStart + Math.min(curHour, 22) * 3600_000
-    // 找一个不重叠的空闲起点
-    for (let probe = slotStart; probe + durMin * 60_000 <= dayEnd; probe += 30 * 60_000) {
-      const clash = dayEvents.some((ev) => ev.startAt < probe + durMin * 60_000 && ev.endAt > probe)
-      if (!clash) { slotStart = probe; break }
+  const quickScheduleTask = async (t: Task) => {
+    const durMin = clampTaskDurationMin(t.estimatedMin, 60)
+    const rec = findRecommendedSlot(events, dayStart, durMin, { now: Date.now() })
+    if (rec.hasConflict) {
+      setSchedulingTask(t)
+      showToast('当日暂未找到完全空闲的时段，请手动微调时间', { variant: 'warning' })
+      return
     }
-    await addEvent({
+    const createdId = await addEvent({
       title: t.title,
       type: 'task',
       taskId: t.id,
       projectId: t.projectId,
-      startAt: slotStart,
-      endAt: Math.min(dayEnd, slotStart + durMin * 60_000),
+      startAt: rec.startAt,
+      endAt: rec.endAt,
     })
-    showToast(`已将「${t.title}」安排到 ${fmtTime(slotStart)}`, { variant: 'success' })
+    showToast(`已将「${t.title}」安排到 ${fmtTime(rec.startAt)}–${fmtTime(rec.endAt)}`, {
+      variant: 'success',
+      action: { label: '撤销', onClick: () => void deleteEvent(createdId) },
+    })
+  }
+
+  const beginTrayDrag = (e: ReactPointerEvent<HTMLDivElement>, t: Task) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return
+    const durMin = clampTaskDurationMin(t.estimatedMin, 60)
+    const next: TrayDragState = {
+      task: t,
+      durMin,
+      startX: e.clientX,
+      startY: e.clientY,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      active: false,
+      dropStartMin: null,
+      hasConflict: false,
+    }
+    trayDragRef.current = next
+    setTrayDrag(next)
+    e.preventDefault()
   }
 
   const handleDeleteEvent = async (ev: CalendarEvent) => {
@@ -432,11 +579,12 @@ export default function SchedulePage() {
                 </div>
 
                 <div
+                  ref={trackRef}
                   className="tl-track"
                   style={{ height: TIMELINE_HEIGHT }}
                   onPointerDown={createAt}
                   onPointerMove={(e) => {
-                    if ((e.target as HTMLElement).closest('.ev-block') || drag) {
+                    if ((e.target as HTMLElement).closest('.ev-block') || drag || trayDrag?.active) {
                       setHoverMin(null)
                       return
                     }
@@ -455,12 +603,29 @@ export default function SchedulePage() {
                   {HOURS.map((h) => <div className="tl-slot" key={h} />)}
 
                   {/* 空白槽位悬停预判 */}
-                  {hoverMin !== null && !drag && (
+                  {hoverMin !== null && !drag && !trayDrag?.active && (
                     <div
                       className="tl-hover-ghost"
                       style={{ top: hoverMin * PX_PER_MIN, height: DEFAULT_CREATE_MIN * PX_PER_MIN }}
                     >
                       {fmtTime(dayStart + hoverMin * 60_000)} – {fmtTime(dayStart + (hoverMin + DEFAULT_CREATE_MIN) * 60_000)} · 点击创建
+                    </div>
+                  )}
+
+                  {/* 拖拽待办落位预览 */}
+                  {trayDrag?.active && trayDrag.dropStartMin !== null && (
+                    <div
+                      className={`tl-drop-ghost ${trayDrag.hasConflict ? 'conflict' : ''}`}
+                      style={{
+                        top: trayDrag.dropStartMin * PX_PER_MIN,
+                        height: Math.max(MIN_BLOCK_HEIGHT, trayDrag.durMin * PX_PER_MIN),
+                      }}
+                    >
+                      <span className="truncate" style={{ fontWeight: 600 }}>{trayDrag.task.title}</span>
+                      <span className="tabular" style={{ fontSize: 11, opacity: 0.9 }}>
+                        {fmtTime(dayStart + trayDrag.dropStartMin * 60_000)} – {fmtTime(Math.min(dayEnd, dayStart + (trayDrag.dropStartMin + trayDrag.durMin) * 60_000))}
+                        {trayDrag.hasConflict ? ' · 与已有日程重叠' : ' · 松开排入'}
+                      </span>
                     </div>
                   )}
 
@@ -485,6 +650,8 @@ export default function SchedulePage() {
 
                   {visibleEvents.map(({ event: ev, lane, laneCount }) => {
                     const meta = TYPE_META[ev.type]
+                    const linkedTask = ev.taskId !== undefined ? tasks.find((t) => t.id === ev.taskId) : undefined
+                    const linkedDone = linkedTask?.status === 'done'
                     const active = drag?.id === ev.id
                     const shift = active && drag ? drag.deltaMin * 60_000 : 0
                     const isResize = active && drag?.mode === 'resize'
@@ -498,7 +665,7 @@ export default function SchedulePage() {
                     return (
                       <div
                         key={ev.id}
-                        className={`ev-block ${active ? 'dragging' : ''} ${isResize ? 'resizing' : ''}`}
+                        className={`ev-block ${active ? 'dragging' : ''} ${isResize ? 'resizing' : ''} ${linkedDone ? 'task-done' : ''}`}
                         style={{
                           top,
                           height,
@@ -512,10 +679,23 @@ export default function SchedulePage() {
                         <div className="ev-title">{ev.title}</div>
                         {height >= 42 && (
                           <div className="ev-time">
-                            {fmtTime(shownStart)} – {fmtTime(shownEnd)} · {meta.label}
+                            {fmtTime(shownStart)} – {fmtTime(shownEnd)} · {linkedDone ? '已完成' : meta.label}
                           </div>
                         )}
                         <div className="ev-actions">
+                          {linkedTask && !linkedDone && (
+                            <button
+                              className="icon-btn sm"
+                              title="标记关联待办已完成"
+                              onClick={() => {
+                                void completeTask(linkedTask.id!).then(() =>
+                                  showToast(`已完成「${linkedTask.title}」`, { variant: 'success' }),
+                                )
+                              }}
+                            >
+                              <Check size={12} />
+                            </button>
+                          )}
                           <button className="icon-btn sm" title="按此时长开始专注" onClick={() => void beginFocus(ev)}>
                             <Play size={12} />
                           </button>
@@ -576,30 +756,69 @@ export default function SchedulePage() {
 
               <div className="inspector-section schedule-tray-section">
                 <div>
-                  <div className="card-title">
-                    <CalendarPlus size={14} style={{ color: 'var(--accent)' }} />
-                    待排程任务
+                  <div className="card-title" style={{ justifyContent: 'space-between' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <CalendarPlus size={14} style={{ color: 'var(--accent)' }} />
+                      待排程任务
+                    </span>
+                    <span className="badge tabular">{unscheduledTasks.length}</span>
                   </div>
-                  <div className="card-sub">点击即可自动填入当日空闲时段</div>
+                  <div className="card-sub">拖到时间轴精确落位，点击选时段，或点 + 自动填空</div>
                 </div>
                 <div className="tray-task-list">
                   {unscheduledTasks.length === 0 ? (
                     <div style={{ fontSize: 12.5, color: 'var(--text-faint)', padding: '20px 0', textAlign: 'center' }}>
-                      所有待办任务已排程
+                      所有待办任务均有近期排程
                     </div>
                   ) : (
-                    unscheduledTasks.map((t) => {
+                    unscheduledTasks.map(({ task: t, hadPastEvent }) => {
                       const p = t.projectId !== undefined ? projects.find((x) => x.id === t.projectId) : undefined
+                      const isDraggingThis = trayDrag?.active && trayDrag.task.id === t.id
+                      const durMin = clampTaskDurationMin(t.estimatedMin, 60)
                       return (
-                        <button key={t.id} className="tray-task-btn" onClick={() => void scheduleTask(t)}>
-                          <span className="truncate" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-strong)' }}>
-                            {t.title}
-                          </span>
-                          <span style={{ fontSize: 12, color: 'var(--text-faint)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                            {p && <span className="proj-dot" style={{ background: p.color, width: 6, height: 6 }} />}
-                            <span>{t.estimatedMin ? `${t.estimatedMin} 分钟` : '60 分钟'}</span>
-                          </span>
-                        </button>
+                        <div
+                          key={t.id}
+                          role="button"
+                          tabIndex={0}
+                          className={`tray-task-item ${isDraggingThis ? 'dragging' : ''}`}
+                          onPointerDown={(e) => beginTrayDrag(e, t)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setSchedulingTask(t)
+                            }
+                          }}
+                        >
+                          <GripVertical size={13} className="tray-task-grip" aria-hidden="true" />
+                          <div className="tray-task-copy">
+                            <span className="truncate" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-strong)' }}>
+                              {t.title}
+                            </span>
+                            <span className="tray-task-meta tabular">
+                              {t.priority === 'high' && <span className="tray-prio-tag">高优</span>}
+                              {p && (
+                                <span className="tray-task-proj truncate">
+                                  <span className="proj-dot" style={{ background: p.color, width: 5, height: 5 }} />
+                                  {p.name}
+                                </span>
+                              )}
+                              <span>{durMin}m</span>
+                              {hadPastEvent && <span className="tray-task-requeue">待重排</span>}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="icon-btn sm tray-task-quick"
+                            title="一键填入最近空闲时段"
+                            aria-label={`一键安排「${t.title}」到空闲时段`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void quickScheduleTask(t)
+                            }}
+                          >
+                            <Plus size={13} />
+                          </button>
+                        </div>
                       )
                     })
                   )}
@@ -747,7 +966,33 @@ export default function SchedulePage() {
             <select
               className="select"
               value={editing.taskId ?? ''}
-              onChange={(e) => setEditing({ ...editing, taskId: e.target.value ? Number(e.target.value) : undefined })}
+              onChange={(e) => {
+                const nextTaskId = e.target.value ? Number(e.target.value) : undefined
+                if (nextTaskId === undefined) {
+                  setEditing({ ...editing, taskId: undefined })
+                  return
+                }
+                const prevLinked = editing.taskId !== undefined
+                  ? tasks.find((t) => t.id === editing.taskId)
+                  : undefined
+                const linked = tasks.find((t) => t.id === nextTaskId)
+                if (!linked) {
+                  setEditing({ ...editing, taskId: nextTaskId })
+                  return
+                }
+                const shouldReplaceTitle = !editing.title.trim() || (prevLinked && editing.title.trim() === prevLinked.title)
+                const nextEnd = linked.estimatedMin && linked.estimatedMin > 0
+                  ? editing.startAt + clampTaskDurationMin(linked.estimatedMin) * 60_000
+                  : editing.endAt
+                setEditing({
+                  ...editing,
+                  taskId: nextTaskId,
+                  type: 'task',
+                  title: shouldReplaceTitle ? linked.title : editing.title,
+                  projectId: linked.projectId ?? editing.projectId,
+                  endAt: nextEnd,
+                })
+              }}
             >
               <option value="">不关联</option>
               {tasks.filter((t) => t.status !== 'done').map((t) => (
@@ -805,6 +1050,25 @@ export default function SchedulePage() {
             )}
           </div>
         </Modal>
+      )}
+
+      {schedulingTask && (
+        <TaskScheduleModal
+          task={schedulingTask}
+          initialDay={day}
+          onClose={() => setSchedulingTask(null)}
+          onSaved={(savedDay) => setDay(savedDay)}
+        />
+      )}
+
+      {trayDrag?.active && (
+        <div
+          className="tray-drag-pill"
+          style={{ left: trayDrag.clientX + 12, top: trayDrag.clientY - 14 }}
+        >
+          <span className="truncate" style={{ maxWidth: 180 }}>{trayDrag.task.title}</span>
+          <span className="tabular" style={{ opacity: 0.72 }}>{trayDrag.durMin}m</span>
+        </div>
       )}
     </div>
   )

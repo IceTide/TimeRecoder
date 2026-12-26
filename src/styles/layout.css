@@ -67,6 +67,13 @@ html[data-resizing='1'] .spatial-bar::before {
   display: none !important;
 }
 
+html[data-win-hidden='1'] .ambient-wallpaper,
+html[data-win-hidden='1'] .status-dot,
+html[data-win-hidden='1'] .orb-live-bead,
+html[data-win-hidden='1'] .sound-wave.on i {
+  animation-play-state: paused !important;
+}
+
 @keyframes wallpaper-breathe {
   from { transform: translate3d(0, 0, 0) scale(1); }
   to { transform: translate3d(-1.2%, -0.8%, 0) scale(1.03); }
@@ -81,6 +88,18 @@ html[data-resizing='1'] .spatial-bar::before {
 
 [data-theme='light'] .ambient-scrim {
   background: radial-gradient(ellipse at 14% 12%, rgba(242, 242, 246, 0.14) 0%, transparent 52%);
+}
+
+.ambient-stage.breaking .ambient-scrim {
+  background:
+    radial-gradient(ellipse at 28% 24%, rgba(68, 148, 98, 0.16) 0%, transparent 56%),
+    radial-gradient(ellipse at 50% 50%, transparent 45%, rgba(10, 16, 13, 0.30) 100%);
+}
+
+[data-theme='light'] .ambient-stage.breaking .ambient-scrim {
+  background:
+    radial-gradient(ellipse at 28% 24%, rgba(72, 152, 102, 0.12) 0%, transparent 58%),
+    radial-gradient(ellipse at 14% 12%, rgba(236, 248, 241, 0.18) 0%, transparent 52%);
 }
 
 .wallpaper-grain {
@@ -130,6 +149,15 @@ html[data-resizing='1'] .spatial-bar::before {
   height: 32px;
   -webkit-app-region: drag;
   z-index: 45;
+}
+
+/* Tauri Windows 使用原生 startDragging，禁用 WebView2 -webkit-app-region: drag 以防生成数十个碎片子 HWND 导致 UI 线程卡死 */
+[data-tauri-win='1'] .win-titlebar-drag,
+[data-tauri-win='1'] .spatial-bar,
+[data-tauri-win='1'] .page-header,
+[data-tauri-win='1'] .mini-bar-top {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 .tauri-win-controls {
@@ -621,7 +649,8 @@ html[data-resizing='1'] .spatial-bar::before {
   padding: 14px clamp(16px, 1.6vw, 28px) 16px 14px;
 }
 
-.page-scroll.focus-scroll {
+.page-scroll.focus-scroll,
+.page-scroll.settings-scroll {
   padding: 14px clamp(16px, 1.6vw, 28px) 14px 14px;
   overflow: hidden;
   display: flex;
@@ -629,12 +658,15 @@ html[data-resizing='1'] .spatial-bar::before {
 }
 
 [data-electron-win='1'] .page-scroll,
-[data-electron-win='1'] .page-scroll.focus-scroll {
+[data-electron-win='1'] .page-scroll.focus-scroll,
+[data-electron-win='1'] .page-scroll.settings-scroll {
   padding: 36px clamp(16px, 1.6vw, 28px) 14px 14px;
 }
 
-.page-scroll.focus-scroll .page-transition {
+.page-scroll.focus-scroll .page-transition,
+.page-scroll.settings-scroll .page-transition {
   flex: 1;
+  min-height: 0;
   height: 100%;
   display: flex;
   flex-direction: column;

@@ -931,20 +931,23 @@ button.chip.active {
 }
 
 .gselect-panel {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 6px);
-  background: var(--glass-bg-strong);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+  position: fixed;
+  background: rgba(24, 24, 28, 0.94);
+  backdrop-filter: blur(22px) saturate(1.18);
+  -webkit-backdrop-filter: blur(22px) saturate(1.18);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--card-highlight), var(--shadow-lg);
-  z-index: var(--z-dropdown);
+  z-index: 130;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+[data-theme='light'] .gselect-panel {
+  background: rgba(252, 252, 254, 0.96);
+  border-color: rgba(0, 0, 0, 0.11);
+  box-shadow: 0 12px 34px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
 }
 
 .gselect-search-wrap {
@@ -954,10 +957,12 @@ button.chip.active {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border-soft);
   color: var(--text-faint);
+  flex-shrink: 0;
 }
 
 .gselect-search {
   flex: 1;
+  min-width: 0;
   background: transparent;
   border: none;
   font-size: 12.5px;
@@ -968,19 +973,115 @@ button.chip.active {
   outline: none;
 }
 
+.gselect-search-clear {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-faint);
+  flex-shrink: 0;
+  transition: background 0.14s, color 0.14s;
+}
+
+.gselect-search-clear:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.gselect-count {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.gselect-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-soft);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+
+.gselect-filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.gselect-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--text-sub);
+  background: var(--inset);
+  border: 1px solid transparent;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.gselect-filter-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.gselect-filter-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.gselect-filter-count {
+  font-size: 10.5px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
 .gselect-scroll {
   overflow-y: auto;
-  padding: 4px;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 6px;
+}
+
+.gselect-free-group {
+  padding-bottom: 5px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .gselect-group-title {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-faint);
-  padding: 8px 8px 4px;
+  padding: 7px 8px 4px;
+}
+
+.gselect-group-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gselect-group-count {
+  font-size: 10.5px;
+  font-weight: 500;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
 }
 
 .gselect-option {
@@ -1013,11 +1114,125 @@ button.chip.active {
   flex: 1;
 }
 
+.gselect-option-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.gselect-meta-pill {
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 999px;
+  font-weight: 550;
+}
+
+.gselect-meta-pill.doing {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.gselect-meta-pill.high {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: var(--red);
+}
+
 .gselect-est {
   font-size: 11px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+
+.gselect.compact {
+  width: auto;
+  display: inline-flex;
+}
+
+.gselect-compact-trigger {
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.gselect-checkbox {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border-strong);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #fff;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.gselect-checkbox.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.gselect-parallel-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.gselect-multi-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--inset);
+  flex-shrink: 0;
+}
+
+.gselect-multi-hint {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.gselect-multi-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gselect-foot-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-sub);
+  background: transparent;
+  border: 1px solid var(--border-soft);
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.gselect-foot-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.gselect-foot-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.gselect-foot-btn.primary:hover {
+  filter: brightness(1.06);
+  color: #fff;
 }
 
 /* ---------- Toast Stack ---------- */

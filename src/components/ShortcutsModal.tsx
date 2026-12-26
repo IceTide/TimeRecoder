@@ -16,6 +16,7 @@ const IN_APP = [
 const GLOBAL = [
   { label: '开始 / 结束专注（系统全局）', keys: ['Ctrl', 'Shift', 'F'] },
   { label: '显示 / 隐藏主窗口（系统全局）', keys: ['Ctrl', 'Shift', 'D'] },
+  { label: '锁定 / 解锁悬浮窗（鼠标穿透，系统全局）', keys: ['Ctrl', 'Shift', 'L'] },
 ]
 
 export default function ShortcutsModal() {
